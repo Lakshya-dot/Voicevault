@@ -80,6 +80,79 @@ def extract_meeting(mid):
     return len(items)
 
 
+SUMMARY_SYSTEM = """Write a crisp 2-3 sentence executive summary of this code-mixed \
+team meeting in clear English. Highlight the main outcome, key owners, and unresolved \
+points. Use ONLY facts present in the transcript."""
+
+
+def summarize_meeting(mid, force=False):
+    """Return a cached or freshly generated executive summary for a meeting."""
+    m = db.get_meeting(mid)
+    if not m:
+        return ""
+    if m.get("summary") and not force:
+        return m["summary"]
+    segs = db.get_segments(mid)
+    if not segs:
+        return ""
+    if llm.get_config_status()["configured"]:
+        summary = llm.call_llm(SUMMARY_SYSTEM, "TRANSCRIPT:\n" + build_transcript(segs), max_tokens=400).strip()
+    else:
+        items = db.get_items(mid)
+        decs = [i["text"] for i in items if i["kind"] == "decision"]
+        tasks = [i for i in items if i["kind"] == "task"]
+        speakers = sorted({s["speaker"] for s in segs if s["speaker"]})
+        parts = [f"Meeting with {', '.join(speakers) or 'the team'} ({len(segs)} transcript segments)."]
+        if decs:
+            parts.append(f"Key decision: {decs[0]}")
+        if tasks:
+            parts.append(f"{len(tasks)} action item(s) tracked.")
+        summary = " ".join(parts)
+    db.save_meeting_summary(mid, summary)
+    return summary
+
+
+def build_shareable_minutes(mid):
+    """Build clean Markdown Minutes of Meeting (MoM) ready for Slack, Notion, or email."""
+    m = db.get_meeting(mid)
+    if not m:
+        return ""
+    segs = db.get_segments(mid)
+    items = db.get_items(mid)
+    speakers = sorted({s["speaker"] for s in segs if s["speaker"]})
+    lines = [
+        f"# {m['title']}",
+        f"**Date:** {m['date']} | **Duration:** {db.fmt_duration(m.get('duration'))} | "
+        f"**Participants:** {', '.join(speakers) if speakers else 'Unlabeled'}",
+        "",
+    ]
+    if m.get("summary"):
+        lines.extend(["## Executive Summary", m["summary"], ""])
+
+    for kind, heading in (
+        ("decision", "Decisions"),
+        ("task", "Action Items"),
+        ("question", "Open Questions"),
+    ):
+        group = [i for i in items if i["kind"] == kind]
+        if not group:
+            continue
+        lines.append(f"## {heading}")
+        for it in group:
+            box = "[x]" if it.get("status") == "done" else "[ ]"
+            meta = []
+            if it.get("owner"):
+                meta.append(f"Owner: {it['owner']}")
+            if it.get("deadline"):
+                meta.append(f"Due: {it['deadline']}")
+            suffix = f" _({', '.join(meta)})_" if meta else ""
+            prefix = f"- {box} " if kind == "task" else "- "
+            lines.append(f"{prefix}{it['text']}{suffix}")
+        lines.append("")
+
+    return "\n".join(lines).strip()
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--force", action="store_true")

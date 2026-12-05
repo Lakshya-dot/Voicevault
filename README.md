@@ -6,10 +6,10 @@ Upload team calls in Tanglish / Hinglish / English, explore decisions and action
 Built for the Great Indian AI Internship Challenge by Gnani.ai.
 
 ## Dashboard Features
-- **Overview & Analytics (`📊 Overview`)**: Executive KPI cards (meetings, audio duration, decisions, task completion rate, open questions), Altair charts for insights by meeting, action items by owner, and speaker participation, plus global keyword/speaker transcript search.
-- **Cross-Meeting Q&A (`💬 Ask AI & Voice`)**: Starter question chips, conversational Q&A with verified `[YYYY-MM-DD MM:SS]` citations (unverified citations are automatically stripped), voice questions via Gnani Prisma REST STT, and spoken answers via Gnani Timbre TTS.
-- **Commitments & Timeline (`📌 Commitments & Timeline`)**: Filter decisions, tasks, and open questions by type, owner, status, or keyword; mark items open/done; export filtered commitments to CSV; inspect chronological meeting-by-meeting evidence.
-- **Meeting Explorer (`🎧 Meetings & Transcripts`)**: Timestamped transcript viewer with speaker badges, in-meeting search/filter, clickable `▶ MM:SS` audio jump buttons, and side-by-side extracted intelligence.
+- **Overview & Analytics (`📊 Overview`)**: Executive KPI cards (meetings, audio duration, decisions, task completion rate, open questions), code-mixed **Topic & Entity Pulse** chips, Altair charts for insights by meeting, action items by owner, and speaker talk-share donut/bar breakdown, plus global keyword/speaker transcript search.
+- **Cross-Meeting Q&A (`💬 Ask AI & Voice`)**: Starter question chips, chat-style Q&A thread with verified `[YYYY-MM-DD MM:SS]` citations (unverified citations are automatically stripped), voice questions via Gnani Prisma REST STT, and spoken answers via Gnani Timbre TTS.
+- **Commitments & Timeline (`📌 Commitments & Timeline`)**: Switch seamlessly between an interactive **Action Board (Kanban)** (mark tasks done, resolve questions, reopen items), a **Chronological Timeline**, and a **Data Table with CSV export**, filterable by type, owner, status, and keyword.
+- **Meeting Explorer (`🎧 Meetings & Transcripts`)**: **Executive Brief & Shareable Minutes (MoM)** generator with one-click Markdown download/copy, timestamped chat-style transcript viewer with speaker avatars, in-meeting search/filter, clickable `▶ MM:SS` audio jump buttons, and side-by-side extracted intelligence.
 - **In-App Ingestion (`➕ Add & Manage`)**: Upload meeting audio directly in the browser (transcribed via Gnani Batch STT), import Gnani transcript JSON files, or load the 3 bundled Tanglish demo meetings in one click.
 
 ## Gnani Models Used

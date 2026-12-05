@@ -108,6 +108,23 @@ class VoiceVaultTests(unittest.TestCase):
         finally:
             os.environ.pop("VV_TEST_KEY", None)
 
+    def test_keywords_and_shareable_minutes(self):
+        mids = load_samples.load_demo_meetings(with_bundled_notes=True)
+        keywords = db.get_top_keywords()
+        terms = [k["term"].lower() for k in keywords]
+        self.assertTrue(any("mongo" in t or "postgres" in t or "login" in t for t in terms))
+        self.assertNotIn("pannalam", terms)
+
+        with patch("llm.get_config_status", return_value={"provider": "gemini", "model": "x", "configured": False}):
+            summary = extract.summarize_meeting(mids[0])
+        self.assertIn("Mon 2 Nov", db.get_meeting(mids[0])["title"])
+        self.assertTrue(len(summary) > 10)
+
+        mom = extract.build_shareable_minutes(mids[0])
+        self.assertIn("## Executive Summary", mom)
+        self.assertIn("## Decisions", mom)
+        self.assertIn("## Action Items", mom)
+
 
 class StreamlitAppTests(unittest.TestCase):
     def setUp(self):
@@ -144,6 +161,15 @@ class StreamlitAppTests(unittest.TestCase):
             starter.click().run()
         self.assertFalse(at.exception, f"Ask AI exception: {at.exception}")
         self.assertIn("Switched for joins", at.session_state["result"]["answer"])
+
+        # Mark an open task done via Kanban button and generate meeting brief
+        done_btn = next(b for b in at.button if b.key and b.key.startswith("kb_done_"))
+        done_btn.click().run()
+        self.assertFalse(at.exception, f"Kanban Mark Done exception: {at.exception}")
+
+        sum_btn = next(b for b in at.button if b.key and b.key.startswith("sum_"))
+        sum_btn.click().run()
+        self.assertFalse(at.exception, f"Generate Brief exception: {at.exception}")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,8 @@ def init():
             """
             CREATE TABLE IF NOT EXISTS meetings(
                 id INTEGER PRIMARY KEY, title TEXT, date TEXT,
-                audio_path TEXT, language TEXT, duration REAL);
+                audio_path TEXT, language TEXT, duration REAL,
+                summary TEXT);
             CREATE TABLE IF NOT EXISTS segments(
                 id INTEGER PRIMARY KEY, meeting_id INTEGER, idx INTEGER,
                 start REAL, end REAL, speaker TEXT, text TEXT);
@@ -34,6 +35,9 @@ def init():
                 status TEXT DEFAULT 'open');
             """
         )
+        m_cols = {r["name"] for r in c.execute("PRAGMA table_info(meetings)")}
+        if "summary" not in m_cols:
+            c.execute("ALTER TABLE meetings ADD COLUMN summary TEXT")
         cols = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
         if "status" not in cols:
             c.execute("ALTER TABLE items ADD COLUMN status TEXT DEFAULT 'open'")
@@ -201,6 +205,46 @@ def get_speaker_stats(meeting_id=None):
     q += " GROUP BY COALESCE(NULLIF(TRIM(speaker), ''), 'Unassigned') ORDER BY seconds DESC, utterances DESC"
     with db() as c:
         return [dict(r) for r in c.execute(q, args)]
+
+
+def save_meeting_summary(mid, summary_text):
+    with db() as c:
+        c.execute("UPDATE meetings SET summary=? WHERE id=?", (summary_text, mid))
+
+
+def get_top_keywords(meeting_id=None, limit=12):
+    """Extract frequent meaningful terms across English and code-mixed transcripts."""
+    import re
+    from collections import Counter
+
+    stopwords = {
+        "the", "and", "for", "that", "this", "with", "from", "have", "will", "what",
+        "when", "where", "which", "who", "are", "was", "were", "been", "being", "can",
+        "could", "would", "should", "about", "into", "more", "some", "also", "just",
+        "okay", "yeah", "yes", "one", "two", "both", "same", "lot", "very", "good",
+        "thing", "small", "ready", "start", "need", "use", "fix", "set", "change",
+        # Common Tanglish / Hinglish conversational fillers
+        "namma", "naan", "nee", "adha", "idhu", "ellam", "oru", "aana", "seri", "aama",
+        "illa", "illai", "iruku", "irukku", "irukum", "irundhuchu", "kulla", "kitta",
+        "kooda", "innum", "appo", "romba", "eppadi", "evlo", "yaaru", "pathi", "panna",
+        "pannalam", "pannidren", "panniten", "panniru", "pannu", "panni", "paathen",
+        "paathukuren", "poitu", "pochu", "thonudhu", "sonnaru", "sollren", "pesalam",
+        "pesinen", "venam", "varaikum", "thevai", "kashtam", "mudichiduven",
+        "mudichitten", "aagudhu", "maaralama", "maarrom", "kettu", "la", "ku", "ah",
+        "nu", "um", "hai", "hain", "kya", "nahi", "kar", "karna", "ki", "ka", "ke",
+    }
+    segs = get_segments(meeting_id)
+    counts = Counter()
+    display_form = {}
+    for s in segs:
+        for tok in re.findall(r"[A-Za-z][A-Za-z0-9_+-]{2,}", s["text"] or ""):
+            low = tok.lower()
+            if low in stopwords:
+                continue
+            counts[low] += 1
+            if low not in display_form or (tok[0].isupper() and not display_form[low][0].isupper()):
+                display_form[low] = tok
+    return [{"term": display_form[k], "count": v} for k, v in counts.most_common(limit)]
 
 
 def get_dashboard_summary():
