@@ -1,0 +1,85 @@
+{
+  "full_transcript": "priya mongo db setup eppadi pochu setup panniten aana oru problem namma data la lot of relations irukku orders users payments ellam link aagudhu mongo db la joins romba kashtam hmm appo post gress ql ku maaralama aama postgres better nu thonudhu naan arun kitta kooda pesinen avarum same nu sonnaru seri innum final panna venam friday meeting la decide pannalam priya nee both options compare panni oru small note ready pannu okay thursday evening kulla ready pannidren login page naan friday kulla mudichiduven adhu change illa",
+  "model": "gnani-prisma-v2.5",
+  "language_code": "en-IN",
+  "duration_seconds": 55.95,
+  "segments": [
+    {
+      "segment_id": 0,
+      "start_time": 0.0,
+      "end_time": 4.7,
+      "text": "priya mongo db setup eppadi pochu",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 0,
+      "start_time": 5.1,
+      "end_time": 17.9,
+      "text": "setup panniten aana oru problem namma data la lot of relations irukku orders users payments ellam link aagudhu mongo db la joins romba kashtam",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 0,
+      "start_time": 18.3,
+      "end_time": 23.45,
+      "text": "hmm appo post gress ql ku maaralama",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 0,
+      "start_time": 23.85,
+      "end_time": 32.15,
+      "text": "aama postgres better nu thonudhu naan arun kitta kooda pesinen avarum same nu sonnaru",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 0,
+      "start_time": 32.55,
+      "end_time": 44.0,
+      "text": "seri innum final panna venam friday meeting la decide pannalam priya nee both options compare panni oru small note ready pannu",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 0,
+      "start_time": 44.4,
+      "end_time": 49.1,
+      "text": "okay thursday evening kulla ready pannidren",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 0,
+      "start_time": 49.5,
+      "end_time": 55.55,
+      "text": "login page naan friday kulla mudichiduven adhu change illa",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    }
+  ]
+}

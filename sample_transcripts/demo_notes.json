@@ -1,0 +1,112 @@
+{
+  "Mon 2 Nov - Sprint planning": [
+    {
+      "kind": "decision",
+      "text": "Use MongoDB as the initial project database for quick setup.",
+      "owner": null,
+      "deadline": null,
+      "seg_idxs": [1, 2],
+      "status": "open"
+    },
+    {
+      "kind": "task",
+      "text": "Set up the MongoDB database instance.",
+      "owner": "Priya",
+      "deadline": "Wednesday",
+      "seg_idxs": [2, 3],
+      "status": "done"
+    },
+    {
+      "kind": "task",
+      "text": "Build the login page.",
+      "owner": "Ravi",
+      "deadline": "Friday",
+      "seg_idxs": [4],
+      "status": "done"
+    },
+    {
+      "kind": "question",
+      "text": "What is the approved budget for deployment?",
+      "owner": null,
+      "deadline": null,
+      "seg_idxs": [5, 6],
+      "status": "open"
+    }
+  ],
+  "Wed 4 Nov - Check-in": [
+    {
+      "kind": "decision",
+      "text": "Defer the final MongoDB vs. PostgreSQL decision to the Friday meeting.",
+      "owner": null,
+      "deadline": null,
+      "seg_idxs": [4],
+      "status": "done"
+    },
+    {
+      "kind": "task",
+      "text": "Prepare a short comparison note evaluating MongoDB and PostgreSQL.",
+      "owner": "Priya",
+      "deadline": "Thursday evening",
+      "seg_idxs": [4, 5],
+      "status": "done"
+    },
+    {
+      "kind": "task",
+      "text": "Complete the login page implementation.",
+      "owner": "Ravi",
+      "deadline": "Friday",
+      "seg_idxs": [6],
+      "status": "done"
+    },
+    {
+      "kind": "question",
+      "text": "Should the team switch to PostgreSQL to support relational joins across orders, users, and payments?",
+      "owner": null,
+      "deadline": null,
+      "seg_idxs": [1, 2, 3],
+      "status": "done"
+    }
+  ],
+  "Fri 6 Nov - Decision meeting": [
+    {
+      "kind": "decision",
+      "text": "Switch the database from MongoDB to PostgreSQL and drop MongoDB.",
+      "owner": null,
+      "deadline": null,
+      "seg_idxs": [0, 1],
+      "status": "open"
+    },
+    {
+      "kind": "decision",
+      "text": "Fix the product demo date for November 12.",
+      "owner": null,
+      "deadline": "November 12",
+      "seg_idxs": [3, 4],
+      "status": "open"
+    },
+    {
+      "kind": "task",
+      "text": "Complete the database migration to PostgreSQL.",
+      "owner": "Priya",
+      "deadline": "Monday",
+      "seg_idxs": [1],
+      "status": "open"
+    },
+    {
+      "kind": "task",
+      "text": "Ask Arun about the deployment budget and update the team next week.",
+      "owner": "Ravi",
+      "deadline": "Next week",
+      "seg_idxs": [2],
+      "status": "open"
+    },
+    {
+      "kind": "question",
+      "text": "What is the final deployment budget from Arun?",
+      "owner": "Ravi",
+      "deadline": "Next week",
+      "seg_idxs": [2],
+      "status": "open"
+    }
+  ]
+}

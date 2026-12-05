@@ -27,13 +27,46 @@ def load_segments(data, names=None):
             speaker = ""
         else:
             speaker = names.get(str(sid), f"Speaker {sid}")
-        segs.append({"start": float(s.get("start_time") or 0),
-                     "end": float(s.get("end_time") or 0),
-                     "speaker": speaker, "text": text})
+        segs.append(
+            {
+                "start": float(s.get("start_time") or 0),
+                "end": float(s.get("end_time") or 0),
+                "speaker": speaker,
+                "text": text,
+            }
+        )
     if not segs and data.get("full_transcript"):
-        segs.append({"start": 0.0, "end": float(data.get("duration_seconds") or 0),
-                     "speaker": "", "text": data["full_transcript"].strip()})
+        segs.append(
+            {
+                "start": 0.0,
+                "end": float(data.get("duration_seconds") or 0),
+                "speaker": "",
+                "text": data["full_transcript"].strip(),
+            }
+        )
     return segs
+
+
+def ingest_data(data, title, date, audio_path=None, names=None, replace=False):
+    """Ingest an already-parsed Gnani transcript dict into SQLite."""
+    db.init()
+    existing = db.find_meeting_by_title(title)
+    if existing:
+        if not replace:
+            return existing["id"], False
+        db.delete_meeting(existing["id"])
+    segs = load_segments(data, names)
+    if not segs:
+        raise ValueError("No transcript text found in that JSON file.")
+    mid = db.add_meeting(
+        title,
+        date,
+        audio_path,
+        data.get("language_code"),
+        data.get("duration_seconds"),
+        segs,
+    )
+    return mid, True
 
 
 def ingest(json_path, title, date, audio=None, names=None, replace=False):
@@ -41,24 +74,27 @@ def ingest(json_path, title, date, audio=None, names=None, replace=False):
     with open(json_path, encoding="utf-8") as f:
         data = json.load(f)
     existing = db.find_meeting_by_title(title)
-    if existing:
-        if not replace:
-            print(f"'{title}' already exists (id {existing['id']}). Use --replace to overwrite.")
-            return existing["id"]
-        db.delete_meeting(existing["id"])
-    segs = load_segments(data, names)
-    if not segs:
-        sys.exit("No transcript text found in that JSON file.")
+    if existing and not replace:
+        print(f"'{title}' already exists (id {existing['id']}). Use --replace to overwrite.")
+        return existing["id"]
     audio_path = None
     if audio:
         os.makedirs("audio", exist_ok=True)
         audio_path = os.path.join("audio", os.path.basename(audio))
         if os.path.abspath(audio) != os.path.abspath(audio_path):
             shutil.copy2(audio, audio_path)
-    mid = db.add_meeting(title, date, audio_path, data.get("language_code"),
-                         data.get("duration_seconds"), segs)
-    print(f"Saved meeting {mid}: '{title}' with {len(segs)} segments"
-          + ("" if audio_path else " (no audio)"))
+    try:
+        mid, created = ingest_data(
+            data, title, date, audio_path=audio_path, names=names, replace=replace
+        )
+    except ValueError as exc:
+        sys.exit(str(exc))
+    segs = db.get_segments(mid)
+    if created:
+        print(
+            f"Saved meeting {mid}: '{title}' with {len(segs)} segments"
+            + ("" if audio_path else " (no audio)")
+        )
     return mid
 
 

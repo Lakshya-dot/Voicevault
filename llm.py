@@ -17,6 +17,25 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def get_config_status():
+    """Return non-sensitive LLM configuration status for dashboard health indicators."""
+    provider = os.getenv("LLM_PROVIDER", "anthropic").lower()
+    if provider == "gemini":
+        key = os.getenv("GEMINI_API_KEY") or os.getenv("LLM_API_KEY")
+        model = os.getenv("LLM_MODEL", "gemini-2.5-flash").replace("models/", "")
+    elif provider == "anthropic":
+        key = os.getenv("ANTHROPIC_API_KEY")
+        model = os.getenv("LLM_MODEL", "claude-haiku-5-5")
+    elif provider in ("openai", "openai_compat"):
+        key = os.getenv("LLM_API_KEY")
+        model = os.getenv("LLM_MODEL") or "(unset)"
+    else:
+        key = None
+        model = "(unknown)"
+    configured = bool(key and not key.startswith("paste-your") and not key.startswith("your-"))
+    return {"provider": provider, "model": model, "configured": configured}
+
+
 def _post(url, headers, payload):
     last = ""
     for attempt in range(3):

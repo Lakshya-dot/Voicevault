@@ -1,0 +1,136 @@
+"""Unit and Streamlit AppTest integration tests for VoiceVault."""
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from streamlit.testing.v1 import AppTest
+
+import ask
+import batch_transcribe
+import db
+import extract
+import load_samples
+
+
+class VoiceVaultTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.orig_db = db.DB_PATH
+        db.DB_PATH = os.path.join(self.tmp.name, "test_voicevault.db")
+        db.init()
+
+    def tearDown(self):
+        db.DB_PATH = self.orig_db
+        self.tmp.cleanup()
+
+    def test_load_demo_meetings_and_summary(self):
+        mids = load_samples.load_demo_meetings(with_bundled_notes=True)
+        self.assertEqual(len(mids), 3)
+
+        summary = db.get_dashboard_summary()
+        self.assertEqual(summary["meetings"], 3)
+        self.assertEqual(summary["segments"], 19)
+        self.assertEqual(summary["speakers"], 2)
+        self.assertGreaterEqual(summary["decisions"], 4)
+        self.assertGreaterEqual(summary["tasks"], 5)
+        self.assertGreaterEqual(summary["questions"], 3)
+
+        all_items = db.get_all_items()
+        open_task = next(i for i in all_items if i["kind"] == "task" and i["status"] == "open")
+        db.set_item_status(open_task["id"], "done")
+        updated = next(i for i in db.get_all_items() if i["id"] == open_task["id"])
+        self.assertEqual(updated["status"], "done")
+
+    def test_search_and_speaker_stats(self):
+        load_samples.load_demo_meetings(with_bundled_notes=True)
+        hits = db.search_segments("postgres")
+        self.assertGreaterEqual(len(hits), 3)
+        ravi_hits = db.search_segments("login", speaker="Ravi")
+        self.assertTrue(all(h["speaker"] == "Ravi" for h in ravi_hits))
+        stats = db.get_speaker_stats()
+        self.assertEqual({s["speaker"] for s in stats}, {"Ravi", "Priya"})
+
+    def test_ask_strips_hallucinated_citations(self):
+        load_samples.load_demo_meetings(with_bundled_notes=False)
+        segs = db.get_segments()
+        real_id = segs[0]["id"]
+        fake_id = 999999
+
+        with patch("llm.call_llm", return_value=f"We decided PostgreSQL [S{real_id}][S{fake_id}]."):
+            res = ask.answer("What did we decide?")
+
+        self.assertEqual([c["id"] for c in res["citations"]], [real_id])
+        self.assertEqual(res["removed"], [fake_id])
+        self.assertIn(f"[S{real_id}]", res["answer"])
+        self.assertNotIn(f"[S{fake_id}]", res["answer"])
+
+    def test_extract_meeting_validates_segment_ids(self):
+        mids = load_samples.load_demo_meetings(with_bundled_notes=False)
+        mid = mids[0]
+        segs = db.get_segments(mid)
+        valid_sid = segs[0]["id"]
+        payload = (
+            '{"decisions":[{"text":"Use MongoDB","segments":['
+            + str(valid_sid)
+            + ',999999]}],"tasks":[{"text":"Setup DB","owner":"Priya","deadline":"Wednesday","segments":['
+            + str(valid_sid)
+            + ']}],"open_questions":[]}'
+        )
+        with patch("llm.call_llm", return_value=payload):
+            count = extract.extract_meeting(mid)
+
+        self.assertEqual(count, 2)
+        items = db.get_items(mid)
+        self.assertEqual(items[0]["seg_ids"], [valid_sid])
+
+    def test_batch_transcribe_build_config_filters_non_alpha_bias(self):
+        cfg, skipped = batch_transcribe.build_config(
+            lang="en-IN", speakers=2, denoise=True, bias="MongoDB,PostgreSQL,foo-bar,123"
+        )
+        self.assertTrue(cfg["with_diarization"])
+        self.assertEqual(cfg["num_speakers"], 2)
+        self.assertTrue(cfg["with_denoise"])
+        self.assertEqual(cfg["bias_list"], ["MongoDB", "PostgreSQL"])
+        self.assertEqual(skipped, ["foo-bar", "123"])
+
+
+class StreamlitAppTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.orig_db = db.DB_PATH
+        db.DB_PATH = os.path.join(self.tmp.name, "test_app.db")
+        db.init()
+
+    def tearDown(self):
+        db.DB_PATH = self.orig_db
+        self.tmp.cleanup()
+
+    def test_dashboard_empty_to_demo_and_interactions(self):
+        app_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py")
+        at = AppTest.from_file(app_path, default_timeout=15)
+        at.run()
+        self.assertFalse(at.exception, f"Empty state exception: {at.exception}")
+
+        load_btn = next(b for b in at.button if "Load 3 Demo Meetings Now" in b.label)
+        load_btn.click().run()
+        self.assertFalse(at.exception, f"Demo load exception: {at.exception}")
+        self.assertEqual(len(at.tabs), 5)
+        self.assertEqual(db.get_dashboard_summary()["meetings"], 3)
+
+        # Search in Overview
+        search_box = next(t for t in at.text_input if t.key == "overview_search")
+        search_box.input("postgres").run()
+        self.assertFalse(at.exception, f"Search exception: {at.exception}")
+
+        # Ask AI starter question with mocked LLM
+        first_seg_id = db.get_segments()[0]["id"]
+        with patch("llm.call_llm", return_value=f"Switched for joins [S{first_seg_id}]."):
+            starter = next(b for b in at.button if b.key == "starter_0")
+            starter.click().run()
+        self.assertFalse(at.exception, f"Ask AI exception: {at.exception}")
+        self.assertIn("Switched for joins", at.session_state["result"]["answer"])
+
+
+if __name__ == "__main__":
+    unittest.main()

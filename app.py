@@ -1,69 +1,68 @@
-"""VoiceVault web app.  Run with:  streamlit run app.py"""
+"""VoiceVault Dashboard — Meeting memory for Indian teams.
+
+Run with:
+    streamlit run app.py
+"""
+import datetime
 import hashlib
+import html
+import io
+import json
 import os
 import re
 
+import pandas as pd
 import streamlit as st
 
 import ask as ask_mod
+import batch_transcribe as bt
+import dashboard_ui as ui
 import db
 import extract as extract_mod
 import gnani_voice as gv
+import ingest as ingest_mod
+import llm
+import load_samples
 
-st.set_page_config(page_title="VoiceVault", page_icon="🎙️", layout="wide")
+st.set_page_config(
+    page_title="VoiceVault Dashboard",
+    page_icon="🎙️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 db.init()
+ui.inject_styles()
 
-MIME = {".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav",
-        ".ogg": "audio/ogg", ".flac": "audio/flac", ".aac": "audio/aac"}
-
-
-@st.cache_data
-def load_audio(path):
-    with open(path, "rb") as f:
-        return f.read()
-
-
-def play(path, start=0):
-    if path and os.path.exists(path):
-        mime = MIME.get(os.path.splitext(path)[1].lower(), "audio/wav")
-        st.audio(load_audio(path), format=mime, start_time=int(start))
-    else:
-        st.caption("Audio file not available for this meeting.")
-
-
-def set_pos(key, start):
-    st.session_state[key] = start
+STARTER_QUESTIONS = [
+    "Why did we switch from MongoDB to PostgreSQL, and who suggested it?",
+    "What tasks does Priya have and what are the deadlines?",
+    "When is the demo and who is handling the login page?",
+    "What questions are still unresolved?",
+]
 
 
 def tag(seg):
     return f"{seg['date']} {db.fmt_time(seg['start'])}"
 
 
-st.title("🎙️ VoiceVault")
-st.caption("Your meetings, remembered. Every answer shows the transcript line and audio moment behind it.")
+def set_pos(key, start):
+    st.session_state[key] = start
 
-meetings = db.list_meetings()
-if not meetings:
-    st.info("No meetings yet. Run `python load_samples.py` (demo data) or `python ingest.py ...` first.")
-    st.stop()
 
-with st.sidebar:
-    st.subheader("Meetings")
-    for m in meetings:
-        st.write(f"**{m['title']}**  \n{m['date']}")
-
-tab_ask, tab_time, tab_meet = st.tabs(["Ask your meetings", "Timeline & commitments", "Meetings"])
-
-# ---------------------------------------------------------------- Ask
 def ask_and_store(question, via_voice=False):
     st.session_state["voice_reply"] = None
     st.session_state["voice_error"] = None
-    with st.spinner("Searching your meetings..."):
+    with st.spinner("Searching across your meetings..."):
         try:
-            st.session_state["result"] = ask_mod.answer(question)
-        except Exception as e:  # show the problem instead of crashing
+            res = ask_mod.answer(question)
+            st.session_state["result"] = res
+            st.session_state["last_question"] = question
+            history = st.session_state.setdefault("qa_history", [])
+            history.insert(0, {"question": question, "result": res})
+            del history[10:]
+        except Exception as exc:
             st.session_state["result"] = None
-            st.error(f"Could not get an answer: {e}")
+            st.error(f"Could not get an answer: {exc}")
             return
     if via_voice:
         make_voice_reply()
@@ -77,162 +76,703 @@ def make_voice_reply():
         st.session_state["voice_reply"] = gv.synthesize(gv.speakable(res["answer"]))
         st.session_state["voice_error"] = None
         st.session_state["autoplay_once"] = True
-    except Exception as e:
-        st.session_state["voice_error"] = str(e)
+    except Exception as exc:
+        st.session_state["voice_error"] = str(exc)
 
 
+def render_ingest_forms(key_prefix="main"):
+    """Reusable ingestion UI for uploading audio or transcript JSON."""
+    col_audio, col_json = st.columns(2)
+
+    with col_audio:
+        st.markdown("##### 🎙️ Upload Meeting Audio (Gnani Batch STT)")
+        if not gv.is_configured():
+            st.warning("Set `GNANI_API_KEY` in `.env` to transcribe uploaded audio files.")
+        with st.form(f"{key_prefix}_audio_form", clear_on_submit=False):
+            audio_file = st.file_uploader(
+                "Audio recording (up to 10 MB)",
+                type=["m4a", "wav", "mp3", "ogg", "flac", "aac"],
+                key=f"{key_prefix}_audio_up",
+            )
+            title = st.text_input("Meeting title", placeholder="Mon 2 Nov - Sprint planning")
+            c1, c2 = st.columns(2)
+            date_val = c1.date_input("Meeting date", value=datetime.date.today())
+            lang = c2.selectbox("Language", ["en-IN", "ta-IN", "hi-IN", "en-US"], index=0)
+            c3, c4 = st.columns(2)
+            speakers = c3.number_input("Speakers (0 = off)", min_value=0, max_value=8, value=2)
+            denoise = c4.checkbox("Denoise audio", value=True)
+            names_str = st.text_input("Speaker names (optional)", value="1=Ravi,2=Priya")
+            bias_str = st.text_input(
+                "Word boost (single alpha words, comma-separated)",
+                placeholder="MongoDB,PostgreSQL,Priya,Ravi",
+            )
+            auto_extract = st.checkbox("Auto-extract decisions & tasks after upload", value=True)
+            submitted = st.form_submit_button("Transcribe & Save Meeting", type="primary")
+
+        if submitted:
+            if not audio_file or not title.strip():
+                st.error("Please select an audio file and enter a meeting title.")
+            else:
+                status_box = st.empty()
+                try:
+                    raw_bytes = audio_file.getvalue()
+                    os.makedirs("audio", exist_ok=True)
+                    audio_path = os.path.join("audio", os.path.basename(audio_file.name))
+                    with open(audio_path, "wb") as fh:
+                        fh.write(raw_bytes)
+                    data, _ = bt.transcribe_audio_bytes(
+                        raw_bytes,
+                        audio_file.name,
+                        lang=lang,
+                        speakers=int(speakers),
+                        denoise=denoise,
+                        bias=bias_str,
+                        on_status=lambda msg: status_box.info(msg),
+                    )
+                    mid, _ = ingest_mod.ingest_data(
+                        data,
+                        title.strip(),
+                        date_val.isoformat(),
+                        audio_path=audio_path,
+                        names=ingest_mod.parse_names(names_str),
+                        replace=True,
+                    )
+                    if auto_extract and llm.get_config_status()["configured"]:
+                        status_box.info("Extracting decisions, tasks, and open questions...")
+                        extract_mod.extract_meeting(mid)
+                    status_box.success(f"Saved '{title.strip()}'!")
+                    st.rerun()
+                except Exception as exc:
+                    status_box.error(f"Audio ingestion failed: {exc}")
+
+    with col_json:
+        st.markdown("##### 📄 Import Gnani Transcript JSON")
+        st.caption("Already have a transcript JSON from `batch_transcribe.py`? Import it directly.")
+        with st.form(f"{key_prefix}_json_form", clear_on_submit=False):
+            json_file = st.file_uploader(
+                "Transcript JSON file",
+                type=["json"],
+                key=f"{key_prefix}_json_up",
+            )
+            opt_audio = st.file_uploader(
+                "Optional matching audio file",
+                type=["m4a", "wav", "mp3", "ogg", "flac", "aac"],
+                key=f"{key_prefix}_json_audio",
+            )
+            j_title = st.text_input("Meeting title", placeholder="Wed 4 Nov - Check-in")
+            jc1, jc2 = st.columns(2)
+            j_date = jc1.date_input("Meeting date", value=datetime.date.today(), key=f"{key_prefix}_jdate")
+            j_names = jc2.text_input("Speaker names", value="1=Ravi,2=Priya", key=f"{key_prefix}_jnames")
+            j_extract = st.checkbox("Auto-extract notes with LLM", value=False, key=f"{key_prefix}_jext")
+            j_sub = st.form_submit_button("Import Transcript", type="secondary")
+
+        if j_sub:
+            if not json_file or not j_title.strip():
+                st.error("Please provide a JSON file and a meeting title.")
+            else:
+                try:
+                    data = json.loads(json_file.getvalue().decode("utf-8"))
+                    audio_path = None
+                    if opt_audio:
+                        os.makedirs("audio", exist_ok=True)
+                        audio_path = os.path.join("audio", os.path.basename(opt_audio.name))
+                        with open(audio_path, "wb") as fh:
+                            fh.write(opt_audio.getvalue())
+                    mid, _ = ingest_mod.ingest_data(
+                        data,
+                        j_title.strip(),
+                        j_date.isoformat(),
+                        audio_path=audio_path,
+                        names=ingest_mod.parse_names(j_names),
+                        replace=True,
+                    )
+                    if j_extract:
+                        extract_mod.extract_meeting(mid)
+                    st.success(f"Imported '{j_title.strip()}'!")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"JSON import failed: {exc}")
+
+
+# ------------------------------------------------------------------ Sidebar
+meetings = db.list_meetings()
+llm_status = llm.get_config_status()
+gnani_ok = gv.is_configured()
+
+with st.sidebar:
+    st.markdown("### 🎙️ VoiceVault")
+    st.caption("Code-mixed meeting intelligence")
+
+    if meetings:
+        scope_options = [None] + [m["id"] for m in meetings]
+        scope_labels = {None: "All Meetings"}
+        for m in meetings:
+            scope_labels[m["id"]] = f"{m['date']} · {m['title']}"
+        scope_mid = st.selectbox(
+            "Dashboard Scope",
+            scope_options,
+            format_func=lambda mid: scope_labels[mid],
+            help="Filter Overview & Timeline metrics to one meeting or view all.",
+        )
+    else:
+        scope_mid = None
+
+    missing_extract = [m for m in meetings if not db.get_items(m["id"])]
+    if missing_extract:
+        st.warning(f"{len(missing_extract)} meeting(s) need note extraction.")
+        if st.button("✨ Extract Missing Notes", type="primary", width="stretch"):
+            with st.spinner("Extracting decisions, tasks & questions..."):
+                try:
+                    for m in missing_extract:
+                        extract_mod.extract_meeting(m["id"])
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Extraction failed: {exc}")
+
+    with st.expander("🧪 Demo Workspace", expanded=not meetings):
+        st.caption("Load 3 scripted Tanglish meetings (Sprint planning, Check-in, Decision meeting).")
+        use_live_llm = st.checkbox(
+            "Extract notes live via LLM",
+            value=False,
+            disabled=not llm_status["configured"],
+            help="Unchecked uses bundled sample notes so you can explore without API calls.",
+        )
+        if st.button("Load Demo Meetings", width="stretch"):
+            load_samples.load_demo_meetings(with_bundled_notes=not use_live_llm)
+            if use_live_llm:
+                with st.spinner("Running LLM extraction on demo meetings..."):
+                    try:
+                        for m in db.list_meetings():
+                            extract_mod.extract_meeting(m["id"])
+                    except Exception as exc:
+                        st.error(f"Live extraction failed: {exc}")
+            st.rerun()
+
+    st.divider()
+    st.markdown("##### System Health")
+    if gnani_ok:
+        st.markdown('<div class="vv-status-ok">● Gnani Speech API ready</div>', unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="vv-status-warn">○ Gnani API key not set</div>', unsafe_allow_html=True)
+
+    if llm_status["configured"]:
+        st.markdown(
+            f'<div class="vv-status-ok">● LLM: {html.escape(llm_status["provider"])} '
+            f'({html.escape(llm_status["model"])})</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            f'<div class="vv-status-warn">○ LLM ({html.escape(llm_status["provider"])}) key not set</div>',
+            unsafe_allow_html=True,
+        )
+
+    if meetings:
+        st.divider()
+        st.markdown("##### Loaded Meetings")
+        for m in meetings:
+            has_items = bool(db.get_items(m["id"]))
+            dot = "🟢" if has_items else "🟡"
+            dur = db.fmt_duration(m["duration"]) if m.get("duration") else "—"
+            st.markdown(f"{dot} **{m['title']}**  \n`{m['date']}` · {dur}")
+
+
+# ------------------------------------------------------------------ Empty state
+if not meetings:
+    st.markdown(
+        """
+        <div class="vv-hero">
+            <p class="vv-hero-title">🎙️ Welcome to VoiceVault</p>
+            <p class="vv-hero-sub">
+                Turn Tanglish, Hinglish, and English team calls into verified decisions,
+                action items, and voice-searchable meeting memory.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    c1, c2 = st.columns([1.2, 2])
+    with c1:
+        with st.container(border=True):
+            st.markdown("#### 🚀 Quick Start: Demo Dataset")
+            st.write(
+                "Explore the full dashboard immediately with 3 Tanglish sprint meetings "
+                "(Ravi & Priya debating MongoDB vs. PostgreSQL) and pre-linked evidence."
+            )
+            if st.button("Load 3 Demo Meetings Now", type="primary", width="stretch"):
+                load_samples.load_demo_meetings(with_bundled_notes=True)
+                st.rerun()
+    with c2:
+        with st.container(border=True):
+            st.markdown("#### ⚙️ Or Configure `.env` & Upload Your Own")
+            st.write(
+                "Copy `.env.example` to `.env`, add your `GNANI_API_KEY` and LLM key, "
+                "or upload an audio recording / transcript JSON below."
+            )
+    st.divider()
+    render_ingest_forms(key_prefix="empty")
+    st.stop()
+
+
+# ------------------------------------------------------------------ Main Dashboard
+summary = db.get_dashboard_summary()
+ui.render_header(summary)
+ui.render_kpi_cards(summary)
+st.write("")
+
+tab_overview, tab_ask, tab_time, tab_meet, tab_manage = st.tabs(
+    [
+        "📊 Overview",
+        "💬 Ask AI & Voice",
+        "📌 Commitments & Timeline",
+        "🎧 Meetings & Transcripts",
+        "➕ Add & Manage",
+    ]
+)
+
+scoped_meetings = [m for m in meetings if scope_mid is None or m["id"] == scope_mid]
+scoped_items = db.get_all_items(scope_mid)
+scoped_speakers = db.get_speaker_stats(scope_mid)
+
+
+# ------------------------------------------------------------------ Tab 1: Overview
+with tab_overview:
+    ui.render_overview_charts(scoped_meetings, scoped_items, scoped_speakers)
+
+    st.divider()
+    col_dec, col_task = st.columns(2)
+    with col_dec:
+        st.markdown("##### ✅ Recent Decisions")
+        decisions = [i for i in scoped_items if i["kind"] == "decision"]
+        if decisions:
+            for d in reversed(decisions[-6:]):
+                st.markdown(
+                    f"""
+                    <div class="vv-card">
+                        {ui.render_kind_badge("decision")}
+                        <span class="vv-badge vv-badge-meta">{html.escape(d["meeting_date"])}</span>
+                        <div style="margin-top:0.45rem;color:#F1F5F9;">{html.escape(d["text"])}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.info("No decisions extracted for this scope yet.")
+
+    with col_task:
+        st.markdown("##### 📌 Open Action Items")
+        open_tasks = [i for i in scoped_items if i["kind"] == "task" and i.get("status") != "done"]
+        if open_tasks:
+            for t in open_tasks[:6]:
+                owner = t["owner"] or "Unassigned"
+                due = t["deadline"] or "No deadline"
+                st.markdown(
+                    f"""
+                    <div class="vv-card">
+                        {ui.render_kind_badge("task")}
+                        {ui.render_speaker_pill(owner)}
+                        <span class="vv-badge vv-badge-meta">Due: {html.escape(due)}</span>
+                        <div style="margin-top:0.45rem;color:#F1F5F9;">{html.escape(t["text"])}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.success("All extracted action items are completed (or none extracted yet).")
+
+    st.divider()
+    st.markdown("##### 🔎 Quick Transcript Search")
+    sc1, sc2 = st.columns([3, 1])
+    search_q = sc1.text_input(
+        "Search across transcript lines",
+        placeholder="Try: PostgreSQL, MongoDB, login, budget, Arun...",
+        key="overview_search",
+    )
+    speaker_names = sorted({s["speaker"] for s in db.get_segments(scope_mid) if s["speaker"]})
+    search_spk = sc2.selectbox("Speaker", ["All Speakers"] + speaker_names, key="overview_spk")
+    if search_q.strip() or search_spk != "All Speakers":
+        hits = db.search_segments(
+            query=search_q,
+            meeting_id=scope_mid,
+            speaker=None if search_spk == "All Speakers" else search_spk,
+        )
+        st.caption(f"Showing {min(len(hits), 25)} of {len(hits)} matching transcript segment(s).")
+        for sg in hits[:25]:
+            with st.container(border=True):
+                who = f" · **{sg['speaker']}**" if sg["speaker"] else ""
+                st.markdown(f"**{sg['title']}** · `{sg['date']}` · ⏱ {db.fmt_time(sg['start'])}{who}")
+                st.write(f"“{sg['text']}”")
+                if sg.get("audio_path"):
+                    ui.play_audio(sg["audio_path"], sg["start"])
+
+
+# ------------------------------------------------------------------ Tab 2: Ask AI & Voice
 with tab_ask:
-    q = st.text_input("Ask anything across all your meetings",
-                      placeholder="Why did we switch from MongoDB to PostgreSQL, and who suggested it?")
-    if st.button("Ask", type="primary") and q.strip():
-        st.session_state["heard"] = None
-        ask_and_store(q.strip())
+    st.markdown("##### 💡 Try a Starter Question")
+    q_cols = st.columns(len(STARTER_QUESTIONS))
+    for idx, sq in enumerate(STARTER_QUESTIONS):
+        if q_cols[idx].button(sq, key=f"starter_{idx}", width="stretch"):
+            st.session_state["heard"] = None
+            ask_and_store(sq)
 
-    st.markdown("**Or ask by voice** (Tanglish, Hinglish or English, up to 30 seconds)")
-    recording = st.audio_input("Record your question")
-    if recording is not None:
-        data = recording.getvalue()
-        digest = hashlib.md5(data).hexdigest()
-        if st.session_state.get("last_audio") != digest:  # only handle each recording once
-            st.session_state["last_audio"] = digest
-            try:
-                with st.spinner("Listening (Gnani Prisma)..."):
-                    heard = gv.transcribe(data)
-                st.session_state["heard"] = heard
-                ask_and_store(heard, via_voice=True)
-            except Exception as e:
-                st.session_state["heard"] = None
-                st.error(str(e))
+    st.write("")
+    ask_col, voice_col = st.columns([3, 2])
+    with ask_col:
+        with st.form("ask_text_form"):
+            q_input = st.text_input(
+                "Ask anything across all meetings",
+                value=st.session_state.get("last_question", ""),
+                placeholder="Why did we switch from MongoDB to PostgreSQL, and who suggested it?",
+            )
+            ask_btn = st.form_submit_button("Ask AI", type="primary")
+        if ask_btn and q_input.strip():
+            st.session_state["heard"] = None
+            ask_and_store(q_input.strip())
+
+    with voice_col:
+        st.markdown("**Ask by Voice** (Tanglish, Hinglish, or English · max 30s)")
+        if not gnani_ok:
+            st.caption("🔇 Configure `GNANI_API_KEY` in `.env` to enable Prisma voice questions & Timbre voice replies.")
+        recording = st.audio_input("Record your question", disabled=not gnani_ok)
+        if recording is not None and gnani_ok:
+            data = recording.getvalue()
+            digest = hashlib.md5(data).hexdigest()
+            if st.session_state.get("last_audio") != digest:
+                st.session_state["last_audio"] = digest
+                try:
+                    with st.spinner("Listening (Gnani Prisma)..."):
+                        heard = gv.transcribe(data)
+                    st.session_state["heard"] = heard
+                    ask_and_store(heard, via_voice=True)
+                except Exception as exc:
+                    st.session_state["heard"] = None
+                    st.error(str(exc))
+
     if st.session_state.get("heard"):
-        st.caption(f"Heard: \u201c{st.session_state['heard']}\u201d")
+        st.info(f"🎙️ Heard: “{st.session_state['heard']}”")
 
     res = st.session_state.get("result")
     if res:
         by_id = {c["id"]: c for c in res["citations"]}
-        text = re.sub(r"\[S(\d+)\]",
-                      lambda m: f" `[{tag(by_id[int(m.group(1))])}]`" if int(m.group(1)) in by_id else "",
-                      res["answer"])
-        st.markdown("### Answer")
-        st.markdown(text)
-
-        reply = st.session_state.get("voice_reply")
-        if reply:
-            once = st.session_state.pop("autoplay_once", False)
-            try:
-                st.audio(reply, format="audio/mpeg", autoplay=once)
-            except TypeError:
-                st.audio(reply, format="audio/mpeg")
-        else:
-            st.button("\U0001F50A Speak this answer (Gnani Timbre)", on_click=make_voice_reply)
-        if st.session_state.get("voice_error"):
-            st.warning(st.session_state["voice_error"])
-
-        if res["citations"]:
-            st.markdown("### Evidence")
-        for c in res["citations"]:
+        rendered = re.sub(
+            r"\[S(\d+)\]",
+            lambda m: f" `[{tag(by_id[int(m.group(1))])}]`" if int(m.group(1)) in by_id else "",
+            res["answer"],
+        )
+        ans_col, ev_col = st.columns([3, 2])
+        with ans_col:
             with st.container(border=True):
-                who = f" \u00b7 {c['speaker']}" if c["speaker"] else ""
-                st.markdown(f"**{c['title']}** \u00b7 {c['date']} \u00b7 \u23f1 {db.fmt_time(c['start'])}{who}")
-                st.write(f"\u201c{c['text']}\u201d")
-                play(c["audio_path"], c["start"])
-        if res["removed"]:
-            st.caption(f"{len(res['removed'])} citation(s) that matched no transcript line were removed.")
+                st.markdown("#### 🧠 Verified Answer")
+                if st.session_state.get("last_question"):
+                    st.caption(f"Question: *{st.session_state['last_question']}*")
+                st.markdown(rendered)
 
-# ------------------------------------------------------------ Timeline
+                v_count = len(res["citations"])
+                r_count = len(res["removed"])
+                st.caption(
+                    f"✅ {v_count} verified transcript citation(s)"
+                    + (f" · 🛡️ {r_count} unverified citation(s) stripped" if r_count else "")
+                )
+
+                reply = st.session_state.get("voice_reply")
+                if reply:
+                    once = st.session_state.pop("autoplay_once", False)
+                    try:
+                        st.audio(reply, format="audio/mpeg", autoplay=once)
+                    except TypeError:
+                        st.audio(reply, format="audio/mpeg")
+                else:
+                    st.button(
+                        "🔊 Speak this answer (Gnani Timbre)",
+                        on_click=make_voice_reply,
+                        disabled=not gnani_ok,
+                    )
+                if st.session_state.get("voice_error"):
+                    st.warning(st.session_state["voice_error"])
+
+        with ev_col:
+            st.markdown("#### 🧾 Supporting Evidence")
+            if not res["citations"]:
+                st.caption("No transcript lines were cited for this answer.")
+            for c in res["citations"]:
+                who = ui.render_speaker_pill(c["speaker"])
+                st.markdown(
+                    f"""
+                    <div class="vv-evidence">
+                        <div style="font-size:0.84rem;color:#94A3B8;margin-bottom:0.35rem;">
+                            <strong>{html.escape(c["title"])}</strong> · {html.escape(c["date"])} · ⏱ {db.fmt_time(c["start"])}
+                            {who}
+                        </div>
+                        <div style="color:#F8FAFC;">“{html.escape(c["text"])}”</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                ui.play_audio(c.get("audio_path"), c["start"])
+
+    history = st.session_state.get("qa_history") or []
+    if len(history) > 1:
+        with st.expander(f"🕘 Recent Session Questions ({len(history) - 1})"):
+            for h in history[1:]:
+                st.markdown(f"**Q:** {h['question']}")
+                st.write(h["result"]["answer"])
+                st.divider()
+
+
+# ------------------------------------------------------------------ Tab 3: Commitments & Timeline
 with tab_time:
-    st.caption("Everything decided, promised or left open, across all meetings, in date order.")
-    missing = [m for m in meetings if not db.get_items(m["id"])]
-    if missing:
-        st.info(f"{len(missing)} meeting(s) have not been analysed yet.")
-        if st.button("Extract decisions & tasks from all meetings", type="primary", key="ex_all"):
-            with st.spinner("Reading your meetings..."):
-                try:
-                    for m in missing:
-                        extract_mod.extract_meeting(m["id"])
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Extraction failed: {e}")
+    st.caption("Track every decision, action item, and open question in chronological order.")
 
     KINDS = {"Decisions": "decision", "Tasks": "task", "Open questions": "question"}
-    ICON = {"decision": "\u2705", "task": "\U0001F4CC", "question": "\u2753"}
-    shown = st.multiselect("Show", list(KINDS), default=list(KINDS))
+    f1, f2, f3, f4 = st.columns([2, 1, 1, 1.5])
+    shown = f1.multiselect("Item types", list(KINDS), default=list(KINDS))
+    owners = sorted({i["owner"] for i in scoped_items if i.get("owner")})
+    owner_filter = f2.selectbox("Owner", ["All Owners", "Unassigned"] + owners)
+    status_filter = f3.selectbox("Status", ["All", "Open", "Done"])
+    item_query = f4.text_input("Filter text", placeholder="e.g. PostgreSQL, login")
+
     wanted = {KINDS[k] for k in shown}
-    all_segs = {s["id"]: s for s in db.get_segments()}
-
-    tasks = [dict(Task=i["text"], Owner=i["owner"] or "-", Due=i["deadline"] or "-",
-                  Meeting=f"{m['date']} {m['title']}")
-             for m in meetings for i in db.get_items(m["id"]) if i["kind"] == "task"]
-    if tasks and "task" in wanted:
-        st.markdown("##### Commitments")
-        st.dataframe(tasks, hide_index=True)
-
-    for m in meetings:
-        items = [i for i in db.get_items(m["id"]) if i["kind"] in wanted]
-        if not items:
+    filtered_items = []
+    for it in scoped_items:
+        if it["kind"] not in wanted:
             continue
-        st.markdown(f"#### {m['date']} \u00b7 {m['title']}")
-        for it in items:
-            extra = []
-            if it["owner"]:
-                extra.append(f"owner: {it['owner']}")
-            if it["deadline"]:
-                extra.append(f"due: {it['deadline']}")
-            st.markdown(f"{ICON[it['kind']]} {it['text']}" + (f"  _({', '.join(extra)})_" if extra else ""))
+        if owner_filter == "Unassigned" and it.get("owner"):
+            continue
+        if owner_filter not in ("All Owners", "Unassigned") and it.get("owner") != owner_filter:
+            continue
+        if status_filter == "Open" and it.get("status") == "done":
+            continue
+        if status_filter == "Done" and it.get("status") != "done":
+            continue
+        if item_query.strip() and item_query.strip().lower() not in it["text"].lower():
+            continue
+        filtered_items.append(it)
+
+    if filtered_items:
+        export_df = pd.DataFrame(
+            [
+                {
+                    "Date": i["meeting_date"],
+                    "Meeting": i["meeting_title"],
+                    "Type": i["kind"].title(),
+                    "Item": i["text"],
+                    "Owner": i["owner"] or "-",
+                    "Deadline": i["deadline"] or "-",
+                    "Status": i.get("status", "open").title(),
+                }
+                for i in filtered_items
+            ]
+        )
+        t_head, t_exp = st.columns([4, 1])
+        t_head.markdown(f"##### 📋 Filtered Commitments ({len(filtered_items)})")
+        csv_buf = io.StringIO()
+        export_df.to_csv(csv_buf, index=False)
+        t_exp.download_button(
+            "⬇️ Export CSV",
+            data=csv_buf.getvalue(),
+            file_name="voicevault_commitments.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+        st.dataframe(export_df, hide_index=True, width="stretch")
+    else:
+        st.info("No commitments match the current filters.")
+
+    st.divider()
+    all_segs = {s["id"]: s for s in db.get_segments()}
+    for m in scoped_meetings:
+        m_items = [i for i in filtered_items if i["meeting_id"] == m["id"]]
+        if not m_items:
+            continue
+        st.markdown(f"#### 📅 {m['date']} · {m['title']}")
+        for it in m_items:
+            row_c1, row_c2 = st.columns([0.5, 9.5])
+            is_done = it.get("status") == "done"
+            checked = row_c1.checkbox(
+                "Done",
+                value=is_done,
+                key=f"tl_done_{it['id']}",
+                label_visibility="collapsed",
+                help="Mark item completed / open",
+            )
+            if checked != is_done:
+                db.set_item_status(it["id"], "done" if checked else "open")
+                st.rerun()
+
+            badges = ui.render_kind_badge(it["kind"])
+            if it.get("owner"):
+                badges += ui.render_speaker_pill(it["owner"])
+            if it.get("deadline"):
+                badges += f'<span class="vv-badge vv-badge-meta">Due: {html.escape(it["deadline"])}</span>'
+            if is_done:
+                badges += '<span class="vv-badge vv-badge-done">Done</span>'
+
+            row_c2.markdown(
+                f"{badges} <span style='color:{'#94A3B8' if is_done else '#F8FAFC'};"
+                f"{'text-decoration:line-through;' if is_done else ''}'>{html.escape(it['text'])}</span>",
+                unsafe_allow_html=True,
+            )
             proof = [all_segs[i] for i in it["seg_ids"] if i in all_segs][:2]
             if proof:
-                with st.expander("Evidence"):
+                with row_c2.expander("View transcript & audio proof"):
                     for sg in proof:
-                        st.write(f"\u201c{sg['text']}\u201d \u00b7 \u23f1 {db.fmt_time(sg['start'])}")
-                        play(m["audio_path"], sg["start"])
+                        who = f"**{sg['speaker']}:** " if sg["speaker"] else ""
+                        st.write(f"⏱ {db.fmt_time(sg['start'])} · {who}“{sg['text']}”")
+                        ui.play_audio(m.get("audio_path"), sg["start"])
 
-# ------------------------------------------------------------ Meetings
+
+# ------------------------------------------------------------------ Tab 4: Meetings & Transcripts
 with tab_meet:
     labels = {m["id"]: f"{m['date']} · {m['title']}" for m in meetings}
-    mid = st.selectbox("Meeting", list(labels), format_func=lambda i: labels[i])
+    default_idx = 0
+    meeting_ids = list(labels)
+    if scope_mid in meeting_ids:
+        default_idx = meeting_ids.index(scope_mid)
+
+    sel_col, act1, act2 = st.columns([3, 1, 1])
+    mid = sel_col.selectbox(
+        "Select Meeting",
+        meeting_ids,
+        index=default_idx,
+        format_func=lambda i: labels[i],
+    )
     m = db.get_meeting(mid)
     segs = db.get_segments(mid)
     seg_by_id = {s["id"]: s for s in segs}
     pos_key = f"pos_{mid}"
 
-    st.markdown(f"#### {m['title']}")
-    play(m["audio_path"], st.session_state.get(pos_key, 0))
-    st.caption("Click a ▶ time to jump the player there, then press play.")
+    if act1.button("🔄 Re-extract AI Notes", key=f"reex_{mid}", width="stretch"):
+        with st.spinner("Re-extracting meeting intelligence..."):
+            try:
+                extract_mod.extract_meeting(mid)
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Extraction failed: {exc}")
+
+    if act2.button("🗑️ Delete Meeting", key=f"del_ask_{mid}", width="stretch"):
+        st.session_state[f"confirm_del_{mid}"] = True
+
+    if st.session_state.get(f"confirm_del_{mid}"):
+        dc1, dc2, _ = st.columns([1.2, 1, 3])
+        if dc1.button("Confirm Delete", type="primary", key=f"del_yes_{mid}"):
+            db.delete_meeting(mid)
+            st.session_state.pop(f"confirm_del_{mid}", None)
+            st.rerun()
+        if dc2.button("Cancel", key=f"del_no_{mid}"):
+            st.session_state.pop(f"confirm_del_{mid}", None)
+            st.rerun()
+
+    speakers_in_meeting = sorted({s["speaker"] for s in segs if s["speaker"]})
+    dur_str = db.fmt_duration(m["duration"]) if m.get("duration") else "—"
+    st.markdown(
+        f"**{m['title']}** · `{m['date']}` · Language: `{m.get('language') or 'en-IN'}` · "
+        f"Duration: `{dur_str}` · {len(segs)} segments"
+    )
+    current_pos = st.session_state.get(pos_key, 0)
+    if m.get("audio_path") and os.path.exists(m["audio_path"]):
+        st.caption(f"Audio player position: `{db.fmt_time(current_pos)}` — click any `▶` timestamp to jump.")
+        ui.play_audio(m["audio_path"], current_pos)
+    else:
+        st.caption("🔇 No audio attached to this sample/transcript-only meeting.")
 
     left, right = st.columns([3, 2])
     with left:
-        st.markdown("##### Transcript")
-        for s in segs:
-            c1, c2 = st.columns([1, 7])
-            c1.button(f"▶ {db.fmt_time(s['start'])}", key=f"seg_{s['id']}",
-                      on_click=set_pos, args=(pos_key, s["start"]))
-            who = f"**{s['speaker']}:** " if s["speaker"] else ""
-            c2.markdown(f"{who}{s['text']}")
+        st.markdown("##### 📝 Transcript")
+        tf1, tf2 = st.columns([2, 1])
+        m_search = tf1.text_input("Search inside meeting", placeholder="Filter lines...", key=f"ms_{mid}")
+        m_spk = tf2.selectbox("Speaker", ["All"] + speakers_in_meeting, key=f"mspk_{mid}")
+
+        filtered_segs = [
+            s
+            for s in segs
+            if (m_spk == "All" or s["speaker"] == m_spk)
+            and (not m_search.strip() or m_search.strip().lower() in s["text"].lower())
+        ]
+        for s in filtered_segs:
+            c1, c2 = st.columns([1.1, 6.9])
+            c1.button(
+                f"▶ {db.fmt_time(s['start'])}",
+                key=f"seg_{s['id']}",
+                on_click=set_pos,
+                args=(pos_key, s["start"]),
+                width="stretch",
+            )
+            pill = ui.render_speaker_pill(s["speaker"])
+            c2.markdown(f"{pill} {html.escape(s['text'])}", unsafe_allow_html=True)
 
     with right:
-        st.markdown("##### Decisions, tasks & open questions")
+        st.markdown("##### 🧠 Decisions, Tasks & Questions")
         items = db.get_items(mid)
         if not items:
+            st.info("No notes extracted for this meeting yet.")
             if st.button("Extract with AI", type="primary", key=f"ex_{mid}"):
                 with st.spinner("Reading the meeting..."):
                     try:
                         extract_mod.extract_meeting(mid)
                         st.rerun()
-                    except Exception as e:
-                        st.error(f"Extraction failed: {e}")
-        for kind, title in (("decision", "Decisions"), ("task", "Tasks"), ("question", "Open questions")):
+                    except Exception as exc:
+                        st.error(f"Extraction failed: {exc}")
+
+        for kind, heading in (
+            ("decision", "Decisions"),
+            ("task", "Action Items"),
+            ("question", "Open Questions"),
+        ):
             group = [i for i in items if i["kind"] == kind]
             if not group:
                 continue
-            st.markdown(f"**{title}**")
+            st.markdown(f"**{heading} ({len(group)})**")
             for it in group:
-                extra = []
-                if it["owner"]:
-                    extra.append(f"owner: {it['owner']}")
-                if it["deadline"]:
-                    extra.append(f"due: {it['deadline']}")
-                st.markdown(f"- {it['text']}" + (f"  _({', '.join(extra)})_" if extra else ""))
-                for sid in it["seg_ids"]:
-                    if sid in seg_by_id:
-                        st.button(f"▶ {db.fmt_time(seg_by_id[sid]['start'])}",
-                                  key=f"it_{it['id']}_{sid}", on_click=set_pos,
-                                  args=(pos_key, seg_by_id[sid]["start"]))
+                with st.container(border=True):
+                    ic1, ic2 = st.columns([0.8, 9.2])
+                    is_done = it.get("status") == "done"
+                    checked = ic1.checkbox(
+                        "Done",
+                        value=is_done,
+                        key=f"mt_done_{it['id']}",
+                        label_visibility="collapsed",
+                    )
+                    if checked != is_done:
+                        db.set_item_status(it["id"], "done" if checked else "open")
+                        st.rerun()
+                    meta = []
+                    if it.get("owner"):
+                        meta.append(f"owner: {it['owner']}")
+                    if it.get("deadline"):
+                        meta.append(f"due: {it['deadline']}")
+                    suffix = f"  \n*({', '.join(meta)})*" if meta else ""
+                    ic2.markdown(f"{'~~' if is_done else ''}{it['text']}{'~~' if is_done else ''}{suffix}")
+                    valid_sids = [sid for sid in it["seg_ids"] if sid in seg_by_id]
+                    if valid_sids:
+                        btn_cols = st.columns(min(len(valid_sids), 3))
+                        for b_idx, sid in enumerate(valid_sids):
+                            btn_cols[b_idx % 3].button(
+                                f"▶ {db.fmt_time(seg_by_id[sid]['start'])}",
+                                key=f"it_{it['id']}_{sid}",
+                                on_click=set_pos,
+                                args=(pos_key, seg_by_id[sid]["start"]),
+                            )
+
+
+# ------------------------------------------------------------------ Tab 5: Add & Manage
+with tab_manage:
+    render_ingest_forms(key_prefix="manage")
+    st.divider()
+    st.markdown("##### 🗂️ Stored Meetings")
+    rows = []
+    for m in meetings:
+        m_items = db.get_items(m["id"])
+        m_segs = db.get_segments(m["id"])
+        rows.append(
+            {
+                "ID": m["id"],
+                "Date": m["date"],
+                "Title": m["title"],
+                "Language": m.get("language") or "-",
+                "Duration": db.fmt_duration(m["duration"]) if m.get("duration") else "-",
+                "Segments": len(m_segs),
+                "Extracted Items": len(m_items),
+                "Audio": "Attached" if (m.get("audio_path") and os.path.exists(m["audio_path"])) else "Transcript only",
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")

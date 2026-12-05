@@ -23,9 +23,15 @@ load_dotenv()
 BASE = os.getenv("GNANI_BASE_URL", "https://api.vachana.ai").rstrip("/")
 
 
+def is_configured():
+    """Return True when a non-placeholder GNANI_API_KEY is present."""
+    k = os.getenv("GNANI_API_KEY")
+    return bool(k and not k.startswith("paste-your") and not k.startswith("your-"))
+
+
 def _key():
     k = os.getenv("GNANI_API_KEY")
-    if not k or k.startswith("paste-your"):
+    if not k or k.startswith("paste-your") or k.startswith("your-"):
         raise RuntimeError("GNANI_API_KEY is missing in .env")
     return k
 

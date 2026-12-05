@@ -1,4 +1,5 @@
 """SQLite helpers for VoiceVault."""
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -29,14 +30,29 @@ def init():
                 start REAL, end REAL, speaker TEXT, text TEXT);
             CREATE TABLE IF NOT EXISTS items(
                 id INTEGER PRIMARY KEY, meeting_id INTEGER, kind TEXT,
-                text TEXT, owner TEXT, deadline TEXT, seg_ids TEXT);
+                text TEXT, owner TEXT, deadline TEXT, seg_ids TEXT,
+                status TEXT DEFAULT 'open');
             """
         )
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
+        if "status" not in cols:
+            c.execute("ALTER TABLE items ADD COLUMN status TEXT DEFAULT 'open'")
 
 
 def fmt_time(sec):
     sec = int(sec or 0)
     return f"{sec // 60:02d}:{sec % 60:02d}"
+
+
+def fmt_duration(sec):
+    sec = int(round(sec or 0))
+    if sec < 60:
+        return f"{sec}s"
+    mins, rem = divmod(sec, 60)
+    if mins < 60:
+        return f"{mins}m {rem:02d}s"
+    hrs, mins = divmod(mins, 60)
+    return f"{hrs}h {mins:02d}m"
 
 
 def add_meeting(title, date, audio_path, language, duration, segments):
@@ -94,24 +110,117 @@ def get_segments(meeting_id=None):
         return [dict(r) for r in c.execute(q, args)]
 
 
-def save_items(mid, items):
-    import json
+def search_segments(query="", meeting_id=None, speaker=None):
+    """Filter transcript segments by keyword, meeting, and/or speaker."""
+    q = (
+        "SELECT s.id, s.meeting_id, s.idx, s.start, s.end, s.speaker, s.text,"
+        " m.title, m.date, m.audio_path"
+        " FROM segments s JOIN meetings m ON m.id = s.meeting_id WHERE 1=1"
+    )
+    args = []
+    if meeting_id is not None:
+        q += " AND s.meeting_id=?"
+        args.append(meeting_id)
+    if speaker:
+        q += " AND s.speaker=?"
+        args.append(speaker)
+    if query and query.strip():
+        q += " AND (LOWER(s.text) LIKE ? OR LOWER(COALESCE(s.speaker, '')) LIKE ?)"
+        like = f"%{query.strip().lower()}%"
+        args.extend([like, like])
+    q += " ORDER BY m.date, m.id, s.idx"
+    with db() as c:
+        return [dict(r) for r in c.execute(q, args)]
 
+
+def save_items(mid, items):
     with db() as c:
         c.execute("DELETE FROM items WHERE meeting_id=?", (mid,))
         for it in items:
             c.execute(
-                "INSERT INTO items(meeting_id,kind,text,owner,deadline,seg_ids) VALUES (?,?,?,?,?,?)",
-                (mid, it["kind"], it["text"], it.get("owner"), it.get("deadline"),
-                 json.dumps(it.get("segments", []))),
+                "INSERT INTO items(meeting_id,kind,text,owner,deadline,seg_ids,status)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (
+                    mid,
+                    it["kind"],
+                    it["text"],
+                    it.get("owner"),
+                    it.get("deadline"),
+                    json.dumps(it.get("segments", [])),
+                    it.get("status") or "open",
+                ),
             )
 
 
 def get_items(mid):
-    import json
-
     with db() as c:
         rows = [dict(r) for r in c.execute("SELECT * FROM items WHERE meeting_id=? ORDER BY id", (mid,))]
     for r in rows:
         r["seg_ids"] = json.loads(r["seg_ids"] or "[]")
+        r["status"] = r.get("status") or "open"
     return rows
+
+
+def get_all_items(meeting_id=None):
+    """All extracted items joined with meeting metadata, in meeting date order."""
+    q = (
+        "SELECT i.*, m.title AS meeting_title, m.date AS meeting_date, m.audio_path"
+        " FROM items i JOIN meetings m ON m.id = i.meeting_id"
+    )
+    args = ()
+    if meeting_id is not None:
+        q += " WHERE i.meeting_id=?"
+        args = (meeting_id,)
+    q += " ORDER BY m.date, m.id, i.id"
+    with db() as c:
+        rows = [dict(r) for r in c.execute(q, args)]
+    for r in rows:
+        r["seg_ids"] = json.loads(r["seg_ids"] or "[]")
+        r["status"] = r.get("status") or "open"
+    return rows
+
+
+def set_item_status(item_id, status):
+    status = "done" if status == "done" else "open"
+    with db() as c:
+        c.execute("UPDATE items SET status=? WHERE id=?", (status, item_id))
+
+
+def get_speaker_stats(meeting_id=None):
+    """Aggregate utterance count and speaking time per speaker."""
+    q = (
+        "SELECT COALESCE(NULLIF(TRIM(speaker), ''), 'Unassigned') AS speaker,"
+        " COUNT(*) AS utterances,"
+        " SUM(MAX(0, COALESCE(end, 0) - COALESCE(start, 0))) AS seconds"
+        " FROM segments"
+    )
+    args = ()
+    if meeting_id is not None:
+        q += " WHERE meeting_id=?"
+        args = (meeting_id,)
+    q += " GROUP BY COALESCE(NULLIF(TRIM(speaker), ''), 'Unassigned') ORDER BY seconds DESC, utterances DESC"
+    with db() as c:
+        return [dict(r) for r in c.execute(q, args)]
+
+
+def get_dashboard_summary():
+    """Aggregate workspace metrics for KPI cards."""
+    with db() as c:
+        m_row = c.execute(
+            "SELECT COUNT(*) AS meetings, COALESCE(SUM(duration), 0) AS total_duration FROM meetings"
+        ).fetchone()
+        s_row = c.execute("SELECT COUNT(*) AS segments FROM segments").fetchone()
+        spk_row = c.execute(
+            "SELECT COUNT(DISTINCT speaker) AS speakers FROM segments WHERE TRIM(COALESCE(speaker, '')) != ''"
+        ).fetchone()
+        items = [dict(r) for r in c.execute("SELECT kind, COALESCE(status, 'open') AS status FROM items")]
+    return {
+        "meetings": m_row["meetings"],
+        "total_duration": float(m_row["total_duration"] or 0),
+        "segments": s_row["segments"],
+        "speakers": spk_row["speakers"],
+        "decisions": sum(1 for i in items if i["kind"] == "decision"),
+        "tasks": sum(1 for i in items if i["kind"] == "task"),
+        "tasks_done": sum(1 for i in items if i["kind"] == "task" and i["status"] == "done"),
+        "questions": sum(1 for i in items if i["kind"] == "question"),
+    }
