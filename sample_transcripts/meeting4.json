@@ -1,0 +1,96 @@
+{
+  "full_transcript": "chalo everyone product pricing sync start karte hain ananya checkout conversion rate ka kya status hai kabir mobile checkout mein razor pay redirect slow ho raha hai almost four seconds lag rahe hain toh users drop off kar rahe hain hmm toh hum native you pee eye intent flow enable karein kya haan native upi intent se latency one point two seconds pe aa jayegi main payment team ke saath friday tak test kar lungi great aur enterprise tier pricing ka kya decide hua starter plan four ninety nine per month rakhte hain aur team plan fourteen ninety nine per month with priority support okay starter four ninety nine aur team plan fourteen ninety nine final hai lekin annual discount twenty percent rakhein ya fifteen percent yeh abhi finance team se confirm karna baaki hai main ramesh se pooch ke monday tak update kar dungi",
+  "model": "gnani-prisma-v2.5",
+  "language_code": "en-IN",
+  "duration_seconds": 62.4,
+  "segments": [
+    {
+      "segment_id": 0,
+      "start_time": 0.0,
+      "end_time": 6.4,
+      "text": "chalo everyone product pricing sync start karte hain ananya checkout conversion rate ka kya status hai",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 1,
+      "start_time": 6.8,
+      "end_time": 16.2,
+      "text": "kabir mobile checkout mein razor pay redirect slow ho raha hai almost four seconds lag rahe hain toh users drop off kar rahe hain",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 2,
+      "start_time": 16.6,
+      "end_time": 21.8,
+      "text": "hmm toh hum native you pee eye intent flow enable karein kya",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 3,
+      "start_time": 22.2,
+      "end_time": 31.5,
+      "text": "haan native upi intent se latency one point two seconds pe aa jayegi main payment team ke saath friday tak test kar lungi",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 4,
+      "start_time": 32.0,
+      "end_time": 37.0,
+      "text": "great aur enterprise tier pricing ka kya decide hua",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 5,
+      "start_time": 37.5,
+      "end_time": 47.0,
+      "text": "starter plan four ninety nine per month rakhte hain aur team plan fourteen ninety nine per month with priority support",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 6,
+      "start_time": 47.4,
+      "end_time": 55.2,
+      "text": "okay starter four ninety nine aur team plan fourteen ninety nine final hai lekin annual discount twenty percent rakhein ya fifteen percent",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 7,
+      "start_time": 55.6,
+      "end_time": 62.4,
+      "text": "yeh abhi finance team se confirm karna baaki hai main ramesh se pooch ke monday tak update kar dungi",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    }
+  ]
+}

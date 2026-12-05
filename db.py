@@ -32,7 +32,13 @@ def init():
             CREATE TABLE IF NOT EXISTS items(
                 id INTEGER PRIMARY KEY, meeting_id INTEGER, kind TEXT,
                 text TEXT, owner TEXT, deadline TEXT, seg_ids TEXT,
-                status TEXT DEFAULT 'open');
+                status TEXT DEFAULT 'open',
+                priority TEXT DEFAULT 'medium');
+            CREATE TABLE IF NOT EXISTS glossary(
+                id INTEGER PRIMARY KEY,
+                spoken_form TEXT UNIQUE,
+                canonical_form TEXT,
+                category TEXT DEFAULT 'Technical');
             """
         )
         m_cols = {r["name"] for r in c.execute("PRAGMA table_info(meetings)")}
@@ -41,6 +47,21 @@ def init():
         cols = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
         if "status" not in cols:
             c.execute("ALTER TABLE items ADD COLUMN status TEXT DEFAULT 'open'")
+        if "priority" not in cols:
+            c.execute("ALTER TABLE items ADD COLUMN priority TEXT DEFAULT 'medium'")
+
+        if c.execute("SELECT COUNT(*) FROM glossary").fetchone()[0] == 0:
+            defaults = [
+                ("mongo db", "MongoDB", "Database"),
+                ("post gress ql", "PostgreSQL", "Database"),
+                ("postgres ql", "PostgreSQL", "Database"),
+                ("razor pay", "Razorpay", "Payments"),
+                ("you pee eye", "UPI", "Payments"),
+            ]
+            c.executemany(
+                "INSERT OR IGNORE INTO glossary(spoken_form, canonical_form, category) VALUES (?,?,?)",
+                defaults,
+            )
 
 
 def fmt_time(sec):
@@ -142,8 +163,8 @@ def save_items(mid, items):
         c.execute("DELETE FROM items WHERE meeting_id=?", (mid,))
         for it in items:
             c.execute(
-                "INSERT INTO items(meeting_id,kind,text,owner,deadline,seg_ids,status)"
-                " VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO items(meeting_id,kind,text,owner,deadline,seg_ids,status,priority)"
+                " VALUES (?,?,?,?,?,?,?,?)",
                 (
                     mid,
                     it["kind"],
@@ -152,6 +173,7 @@ def save_items(mid, items):
                     it.get("deadline"),
                     json.dumps(it.get("segments", [])),
                     it.get("status") or "open",
+                    it.get("priority") or "medium",
                 ),
             )
 
@@ -162,6 +184,7 @@ def get_items(mid):
     for r in rows:
         r["seg_ids"] = json.loads(r["seg_ids"] or "[]")
         r["status"] = r.get("status") or "open"
+        r["priority"] = r.get("priority") or "medium"
     return rows
 
 
@@ -181,13 +204,90 @@ def get_all_items(meeting_id=None):
     for r in rows:
         r["seg_ids"] = json.loads(r["seg_ids"] or "[]")
         r["status"] = r.get("status") or "open"
+        r["priority"] = r.get("priority") or "medium"
     return rows
+
+
+def add_manual_item(meeting_id, kind, text, owner=None, deadline=None, priority="medium"):
+    """Insert a single user-created decision, action item, or open question."""
+    with db() as c:
+        cur = c.execute(
+            "INSERT INTO items(meeting_id,kind,text,owner,deadline,seg_ids,status,priority)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (
+                meeting_id,
+                kind,
+                text.strip(),
+                owner.strip() if owner and owner.strip() else None,
+                deadline.strip() if deadline and deadline.strip() else None,
+                "[]",
+                "open",
+                priority if priority in ("high", "medium", "low") else "medium",
+            ),
+        )
+        return cur.lastrowid
 
 
 def set_item_status(item_id, status):
     status = "done" if status == "done" else "open"
     with db() as c:
         c.execute("UPDATE items SET status=? WHERE id=?", (status, item_id))
+
+
+def set_item_priority(item_id, priority):
+    priority = priority if priority in ("high", "medium", "low") else "medium"
+    with db() as c:
+        c.execute("UPDATE items SET priority=? WHERE id=?", (priority, item_id))
+
+
+def list_glossary():
+    with db() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM glossary ORDER BY category, canonical_form")]
+
+
+def upsert_glossary_term(spoken_form, canonical_form, category="Technical"):
+    spoken = spoken_form.strip().lower()
+    canonical = canonical_form.strip()
+    if not spoken or not canonical:
+        raise ValueError("Both spoken form and canonical form are required.")
+    with db() as c:
+        c.execute(
+            "INSERT INTO glossary(spoken_form, canonical_form, category) VALUES (?,?,?)"
+            " ON CONFLICT(spoken_form) DO UPDATE SET canonical_form=excluded.canonical_form, category=excluded.category",
+            (spoken, canonical, (category or "Technical").strip()),
+        )
+
+
+def delete_glossary_term(term_id):
+    with db() as c:
+        c.execute("DELETE FROM glossary WHERE id=?", (term_id,))
+
+
+def normalize_transcripts_with_glossary():
+    """Replace ASR-split spoken forms in stored segments with canonical glossary terms."""
+    import re
+
+    terms = list_glossary()
+    if not terms:
+        return 0
+    # Longest spoken phrases first so multi-word terms replace cleanly
+    terms.sort(key=lambda t: len(t["spoken_form"]), reverse=True)
+    patterns = [
+        (re.compile(r"\b" + re.escape(t["spoken_form"]) + r"\b", re.IGNORECASE), t["canonical_form"])
+        for t in terms
+    ]
+    updated = 0
+    with db() as c:
+        rows = list(c.execute("SELECT id, text FROM segments"))
+        for r in rows:
+            txt = r["text"]
+            new_txt = txt
+            for pat, repl in patterns:
+                new_txt = pat.sub(repl, new_txt)
+            if new_txt != txt:
+                c.execute("UPDATE segments SET text=? WHERE id=?", (new_txt, r["id"]))
+                updated += 1
+    return updated
 
 
 def get_speaker_stats(meeting_id=None):

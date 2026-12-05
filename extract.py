@@ -153,6 +153,54 @@ def build_shareable_minutes(mid):
     return "\n".join(lines).strip()
 
 
+def build_weekly_digest(meeting_id=None):
+    """Combine decisions, action items, and open questions across scope into one digest."""
+    meetings = db.list_meetings()
+    if meeting_id is not None:
+        meetings = [m for m in meetings if m["id"] == meeting_id]
+    if not meetings:
+        return "# VoiceVault Executive Digest\n\nNo meetings found."
+
+    items = db.get_all_items(meeting_id)
+    decisions = [i for i in items if i["kind"] == "decision"]
+    open_tasks = [i for i in items if i["kind"] == "task" and i.get("status") != "done"]
+    done_tasks = [i for i in items if i["kind"] == "task" and i.get("status") == "done"]
+    questions = [i for i in items if i["kind"] == "question" and i.get("status") != "done"]
+
+    lines = [
+        "# VoiceVault Executive Digest",
+        f"**Meetings Covered:** {len(meetings)} ({meetings[0]['date']} to {meetings[-1]['date']})",
+        f"**Summary:** {len(decisions)} decision(s) · {len(open_tasks)} open task(s) · "
+        f"{len(done_tasks)} completed task(s) · {len(questions)} unresolved question(s)",
+        "",
+        "## Key Decisions",
+    ]
+    if decisions:
+        for d in decisions:
+            lines.append(f"- [{d['meeting_date']}] {d['text']}")
+    else:
+        lines.append("- None recorded.")
+
+    lines.extend(["", "## Open Action Items"])
+    if open_tasks:
+        for t in open_tasks:
+            owner = t.get("owner") or "Unassigned"
+            due = f" (Due: {t['deadline']})" if t.get("deadline") else ""
+            prio = (t.get("priority") or "medium").upper()
+            lines.append(f"- [{prio}] **{owner}**: {t['text']}{due} _({t['meeting_date']})_")
+    else:
+        lines.append("- All tasks completed.")
+
+    lines.extend(["", "## Open Questions & Blockers"])
+    if questions:
+        for q in questions:
+            lines.append(f"- [{q['meeting_date']}] {q['text']}")
+    else:
+        lines.append("- None unresolved.")
+
+    return "\n".join(lines).strip()
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--force", action="store_true")

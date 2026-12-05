@@ -1,5 +1,5 @@
-"""Load 3 ready-made demo meetings (no audio) so you can test the whole pipeline
-before recording anything.   python load_samples.py"""
+"""Load 5 ready-made multilingual demo meetings (Tanglish, Hinglish, English) so you can
+test the whole pipeline before recording anything.   python load_samples.py"""
 import json
 import os
 
@@ -7,20 +7,22 @@ import db
 from ingest import ingest
 
 SAMPLES = [
-    ("sample_transcripts/meeting1.json", "Mon 2 Nov - Sprint planning", "2026-11-02"),
-    ("sample_transcripts/meeting2.json", "Wed 4 Nov - Check-in", "2026-11-04"),
-    ("sample_transcripts/meeting3.json", "Fri 6 Nov - Decision meeting", "2026-11-06"),
+    ("sample_transcripts/meeting1.json", "Mon 2 Nov - Sprint planning", "2026-11-02", {"1": "Ravi", "2": "Priya"}),
+    ("sample_transcripts/meeting2.json", "Wed 4 Nov - Check-in", "2026-11-04", {"1": "Ravi", "2": "Priya"}),
+    ("sample_transcripts/meeting3.json", "Fri 6 Nov - Decision meeting", "2026-11-06", {"1": "Ravi", "2": "Priya"}),
+    ("sample_transcripts/meeting4.json", "Tue 10 Nov - Hinglish Product & Pricing Sync", "2026-11-10", {"1": "Kabir", "2": "Ananya"}),
+    ("sample_transcripts/meeting5.json", "Thu 12 Nov - Demo Dry-Run & Security Review", "2026-11-12", {"1": "Ravi", "2": "Priya", "3": "Ananya"}),
 ]
-DEFAULT_NAMES = {"1": "Ravi", "2": "Priya"}
 
 
 def load_demo_meetings(with_bundled_notes=False, base_dir=None):
-    """Load the 3 sample meetings and optionally attach pre-extracted demo notes."""
+    """Load the 5 sample meetings and optionally attach pre-extracted demo notes."""
+    db.init()
     root = base_dir or os.path.dirname(os.path.abspath(__file__))
     mids = []
-    for rel_path, title, date in SAMPLES:
+    for rel_path, title, date, names in SAMPLES:
         path = os.path.join(root, rel_path)
-        mid = ingest(path, title, date, None, DEFAULT_NAMES, True)
+        mid = ingest(path, title, date, None, names, True)
         mids.append((mid, title))
 
     if with_bundled_notes:
@@ -42,6 +44,7 @@ def load_demo_meetings(with_bundled_notes=False, base_dir=None):
                             "deadline": it.get("deadline"),
                             "segments": seg_ids,
                             "status": it.get("status", "open"),
+                            "priority": it.get("priority", "medium"),
                         }
                     )
                 db.save_items(mid, items)

@@ -6,11 +6,11 @@ Upload team calls in Tanglish / Hinglish / English, explore decisions and action
 Built for the Great Indian AI Internship Challenge by Gnani.ai.
 
 ## Dashboard Features
-- **Overview & Analytics (`📊 Overview`)**: Executive KPI cards (meetings, audio duration, decisions, task completion rate, open questions), code-mixed **Topic & Entity Pulse** chips, Altair charts for insights by meeting, action items by owner, and speaker talk-share donut/bar breakdown, plus global keyword/speaker transcript search.
-- **Cross-Meeting Q&A (`💬 Ask AI & Voice`)**: Starter question chips, chat-style Q&A thread with verified `[YYYY-MM-DD MM:SS]` citations (unverified citations are automatically stripped), voice questions via Gnani Prisma REST STT, and spoken answers via Gnani Timbre TTS.
-- **Commitments & Timeline (`📌 Commitments & Timeline`)**: Switch seamlessly between an interactive **Action Board (Kanban)** (mark tasks done, resolve questions, reopen items), a **Chronological Timeline**, and a **Data Table with CSV export**, filterable by type, owner, status, and keyword.
-- **Meeting Explorer (`🎧 Meetings & Transcripts`)**: **Executive Brief & Shareable Minutes (MoM)** generator with one-click Markdown download/copy, timestamped chat-style transcript viewer with speaker avatars, in-meeting search/filter, clickable `▶ MM:SS` audio jump buttons, and side-by-side extracted intelligence.
-- **In-App Ingestion (`➕ Add & Manage`)**: Upload meeting audio directly in the browser (transcribed via Gnani Batch STT), import Gnani transcript JSON files, or load the 3 bundled Tanglish demo meetings in one click.
+- **Overview (`Overview`)**: Executive KPI cards (meetings, audio duration, decisions, task completion rate, open questions), code-mixed **Topic & Entity Pulse**, Altair charts (insights by meeting, action items by owner & status, speaker participation bar + talk-share donut), **Decision Evolution** timeline, **Priority Open Action Items**, and global keyword/speaker transcript search.
+- **Cross-Meeting Q&A (`Ask AI & Voice`)**: Suggested questions, chat-style Q&A thread with verified citations (works both with LLM synthesis and offline **Local Retrieval Mode** when no LLM key is set), voice questions via Gnani Prisma REST STT, and spoken answers via Gnani Timbre TTS.
+- **Action Board & Timeline (`Action Board & Timeline`)**: Quick-add manual items with `HIGH`/`MEDIUM`/`LOW` priority, switch between a 3-column **Kanban Action Board**, a **Chronological Timeline**, and a **Data Table with CSV export**, filterable by type, owner, priority, status, and keyword.
+- **Meeting Explorer (`Meetings & Transcripts`)**: **Executive Brief & Shareable Minutes (MoM)** generator with one-click Markdown download/copy, timestamped transcript viewer with speaker avatars, in-meeting search/filter, clickable `▶ MM:SS` audio jump buttons, and side-by-side extracted intelligence.
+- **Glossary & Ingestion (`Glossary & Ingestion`)**: **Team Glossary & ASR Auto-Normalization** (maps misheard speech-to-text terms like `post gress ql` → `PostgreSQL` and generates Gnani `--bias` word lists), browser audio upload (Gnani Batch STT), transcript JSON import, and **5 auto-seeded multilingual example meetings** (Tanglish, Hinglish, English).
 
 ## Gnani Models Used
 | Model | Used for |

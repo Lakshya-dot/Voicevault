@@ -1,4 +1,4 @@
-"""VoiceVault Dashboard — Meeting intelligence for Indian teams.
+"""VoiceVault Dashboard — Enterprise meeting intelligence for code-mixed teams.
 
 Run with:
     streamlit run app.py
@@ -6,6 +6,7 @@ Run with:
 import datetime
 import hashlib
 import html
+import importlib
 import io
 import json
 import os
@@ -24,9 +25,12 @@ import ingest as ingest_mod
 import llm
 import load_samples
 
+if getattr(ui, "UI_VERSION", None) != "2026.12.v3":
+    ui = importlib.reload(ui)
+
 st.set_page_config(
-    page_title="VoiceVault Dashboard",
-    page_icon="🎙️",
+    page_title="VoiceVault · Meeting Intelligence",
+    page_icon="VV",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -35,9 +39,9 @@ ui.inject_styles()
 
 STARTER_QUESTIONS = [
     "Why did we switch from MongoDB to PostgreSQL, and who suggested it?",
-    "What tasks does Priya have and what are the deadlines?",
-    "When is the demo and who is handling the login page?",
-    "What questions are still unresolved?",
+    "What did Ananya and Kabir decide about pricing and UPI checkout?",
+    "What tasks are pending before the November 18 customer beta?",
+    "What was approved for the deployment budget?",
 ]
 
 
@@ -54,7 +58,7 @@ def ask_and_store(question, via_voice=False):
     st.session_state["voice_error"] = None
     with st.spinner("Searching across your meetings..."):
         try:
-            res = ask_mod.answer(question)
+            res = ask_mod.answer_smart(question)
             st.session_state["result"] = res
             st.session_state["last_question"] = question
             history = st.session_state.setdefault("qa_history", [])
@@ -64,7 +68,7 @@ def ask_and_store(question, via_voice=False):
             st.session_state["result"] = None
             st.error(f"Could not get an answer: {exc}")
             return
-    if via_voice:
+    if via_voice and gv.is_configured():
         make_voice_reply()
 
 
@@ -85,9 +89,9 @@ def render_ingest_forms(key_prefix="main"):
     col_audio, col_json = st.columns(2)
 
     with col_audio:
-        st.markdown("##### 🎙️ Upload Meeting Audio (Gnani Batch STT)")
+        st.markdown("##### Upload Meeting Audio (Gnani Batch STT)")
         if not gv.is_configured():
-            st.warning("Set `GNANI_API_KEY` in `.env` to transcribe uploaded audio files.")
+            st.info("Configure `GNANI_API_KEY` in `.env` to transcribe uploaded audio files directly.")
         with st.form(f"{key_prefix}_audio_form", clear_on_submit=False):
             audio_file = st.file_uploader(
                 "Audio recording (up to 10 MB)",
@@ -102,9 +106,13 @@ def render_ingest_forms(key_prefix="main"):
             speakers = c3.number_input("Speakers (0 = off)", min_value=0, max_value=8, value=2)
             denoise = c4.checkbox("Denoise audio", value=True)
             names_str = st.text_input("Speaker names (optional)", value="1=Ravi,2=Priya")
+            default_bias = ",".join(
+                sorted({g["canonical_form"] for g in db.list_glossary() if g["canonical_form"].isalpha()})
+            )
             bias_str = st.text_input(
                 "Word boost (single alpha words, comma-separated)",
-                placeholder="MongoDB,PostgreSQL,Priya,Ravi",
+                value=default_bias,
+                placeholder="MongoDB,PostgreSQL,Razorpay,UPI",
             )
             auto_extract = st.checkbox("Auto-extract decisions & tasks after upload", value=True)
             submitted = st.form_submit_button("Transcribe & Save Meeting", type="primary")
@@ -137,16 +145,18 @@ def render_ingest_forms(key_prefix="main"):
                         names=ingest_mod.parse_names(names_str),
                         replace=True,
                     )
+                    db.normalize_transcripts_with_glossary()
                     if auto_extract and llm.get_config_status()["configured"]:
                         status_box.info("Extracting decisions, tasks, and open questions...")
                         extract_mod.extract_meeting(mid)
+                    st.session_state["user_cleared_db"] = False
                     status_box.success(f"Saved '{title.strip()}'!")
                     st.rerun()
                 except Exception as exc:
                     status_box.error(f"Audio ingestion failed: {exc}")
 
     with col_json:
-        st.markdown("##### 📄 Import Gnani Transcript JSON")
+        st.markdown("##### Import Gnani Transcript JSON")
         st.caption("Already have a transcript JSON from `batch_transcribe.py`? Import it directly.")
         with st.form(f"{key_prefix}_json_form", clear_on_submit=False):
             json_file = st.file_uploader(
@@ -186,22 +196,39 @@ def render_ingest_forms(key_prefix="main"):
                         names=ingest_mod.parse_names(j_names),
                         replace=True,
                     )
+                    db.normalize_transcripts_with_glossary()
                     if j_extract:
                         extract_mod.extract_meeting(mid)
+                    st.session_state["user_cleared_db"] = False
                     st.success(f"Imported '{j_title.strip()}'!")
                     st.rerun()
                 except Exception as exc:
                     st.error(f"JSON import failed: {exc}")
 
 
-# ------------------------------------------------------------------ Sidebar
+# Auto-seed the 5 multilingual example meetings on initial workspace visit
 meetings = db.list_meetings()
+if not meetings and not st.session_state.get("user_cleared_db") and os.getenv("VV_NO_AUTOSEED") != "1":
+    load_samples.load_demo_meetings(with_bundled_notes=True)
+    meetings = db.list_meetings()
+
 llm_status = llm.get_config_status()
 gnani_ok = gv.is_configured()
 
+# ------------------------------------------------------------------ Sidebar
 with st.sidebar:
-    st.markdown("### 🎙️ VoiceVault")
-    st.caption("Code-mixed meeting intelligence")
+    st.markdown(
+        """
+        <div class="vv-brand">
+            <div class="vv-brand-mark">VV</div>
+            <div>
+                <div class="vv-brand-name">VoiceVault</div>
+                <div class="vv-brand-tag">Meeting Intelligence</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     if meetings:
         scope_options = [None] + [m["id"] for m in meetings]
@@ -212,15 +239,15 @@ with st.sidebar:
             "Dashboard Scope",
             scope_options,
             format_func=lambda mid: scope_labels[mid],
-            help="Filter Overview & Timeline metrics to one meeting or view all.",
+            help="Filter Overview, Action Board, and Digest metrics.",
         )
     else:
         scope_mid = None
 
     missing_extract = [m for m in meetings if not db.get_items(m["id"])]
     if missing_extract:
-        st.warning(f"{len(missing_extract)} meeting(s) need note extraction.")
-        if st.button("✨ Extract Missing Notes", type="primary", width="stretch"):
+        st.warning(f"{len(missing_extract)} meeting(s) awaiting note extraction.")
+        if st.button("Extract Missing Notes", type="primary", width="stretch"):
             with st.spinner("Extracting decisions, tasks & questions..."):
                 try:
                     for m in missing_extract:
@@ -229,18 +256,32 @@ with st.sidebar:
                 except Exception as exc:
                     st.error(f"Extraction failed: {exc}")
 
-    with st.expander("🧪 Demo Workspace", expanded=not meetings):
-        st.caption("Load 3 scripted Tanglish meetings (Sprint planning, Check-in, Decision meeting).")
+    if meetings:
+        digest_md = extract_mod.build_weekly_digest(scope_mid)
+        st.download_button(
+            "Download Executive Digest (.md)",
+            data=digest_md,
+            file_name="voicevault_executive_digest.md",
+            mime="text/markdown",
+            width="stretch",
+        )
+
+    with st.expander("Example Meetings (5 Calls)", expanded=not meetings):
+        st.caption(
+            "Includes 3 Tanglish engineering calls, 1 Hinglish product/pricing sync, "
+            "and 1 customer beta & security review."
+        )
         use_live_llm = st.checkbox(
-            "Extract notes live via LLM",
+            "Re-extract live via LLM",
             value=False,
             disabled=not llm_status["configured"],
-            help="Unchecked uses bundled sample notes so you can explore without API calls.",
+            help="Unchecked uses bundled verified notes with zero API calls.",
         )
-        if st.button("Load Demo Meetings", width="stretch"):
+        if st.button("Load 5 Example Meetings", width="stretch"):
             load_samples.load_demo_meetings(with_bundled_notes=not use_live_llm)
+            st.session_state["user_cleared_db"] = False
             if use_live_llm:
-                with st.spinner("Running LLM extraction on demo meetings..."):
+                with st.spinner("Running LLM extraction on example meetings..."):
                     try:
                         for m in db.list_meetings():
                             extract_mod.extract_meeting(m["id"])
@@ -249,11 +290,11 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    st.markdown("##### System Health")
+    st.markdown("##### System Status")
     if gnani_ok:
-        st.markdown('<div class="vv-status-ok">● Gnani Speech API ready</div>', unsafe_allow_html=True)
+        st.markdown('<div class="vv-status-ok">● Gnani Speech API connected</div>', unsafe_allow_html=True)
     else:
-        st.markdown('<div class="vv-status-warn">○ Gnani API key not set</div>', unsafe_allow_html=True)
+        st.markdown('<div class="vv-status-warn">○ Gnani key unset (demo playback)</div>', unsafe_allow_html=True)
 
     if llm_status["configured"]:
         st.markdown(
@@ -262,19 +303,24 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
     else:
-        st.markdown(
-            f'<div class="vv-status-warn">○ LLM ({html.escape(llm_status["provider"])}) key not set</div>',
-            unsafe_allow_html=True,
-        )
+        st.markdown('<div class="vv-status-ok">● Local Retrieval Q&A active</div>', unsafe_allow_html=True)
 
     if meetings:
         st.divider()
-        st.markdown("##### Loaded Meetings")
+        st.markdown("##### Meeting Roster")
         for m in meetings:
             has_items = bool(db.get_items(m["id"]))
-            dot = "🟢" if has_items else "🟡"
+            dot = "●" if has_items else "○"
+            dot_color = "#10B981" if has_items else "#F59E0B"
             dur = db.fmt_duration(m["duration"]) if m.get("duration") else "—"
-            st.markdown(f"{dot} **{m['title']}**  \n`{m['date']}` · {dur}")
+            st.markdown(
+                f'<div style="margin-bottom:0.45rem;">'
+                f'<span style="color:{dot_color};font-weight:700;">{dot}</span> '
+                f'<strong style="color:#E2E8F0;font-size:0.86rem;">{html.escape(m["title"])}</strong><br>'
+                f'<span style="color:#64748B;font-size:0.76rem;">{html.escape(m["date"])} · {dur}</span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
 
 
 # ------------------------------------------------------------------ Empty state
@@ -282,7 +328,7 @@ if not meetings:
     st.markdown(
         """
         <div class="vv-hero">
-            <p class="vv-hero-title">🎙️ Welcome to VoiceVault</p>
+            <p class="vv-hero-title">VoiceVault Intelligence</p>
             <p class="vv-hero-sub">
                 Turn Tanglish, Hinglish, and English team calls into verified decisions,
                 action items, and voice-searchable meeting memory.
@@ -294,17 +340,18 @@ if not meetings:
     c1, c2 = st.columns([1.2, 2])
     with c1:
         with st.container(border=True):
-            st.markdown("#### 🚀 Quick Start: Demo Dataset")
+            st.markdown("#### Load Example Dataset")
             st.write(
-                "Explore the full dashboard immediately with 3 Tanglish sprint meetings "
-                "(Ravi & Priya debating MongoDB vs. PostgreSQL) and pre-linked evidence."
+                "Explore the full dashboard immediately with 5 multilingual team meetings "
+                "(Tanglish engineering sprints, Hinglish pricing sync, and security review)."
             )
-            if st.button("Load 3 Demo Meetings Now", type="primary", width="stretch"):
+            if st.button("Load 5 Example Meetings", type="primary", width="stretch"):
                 load_samples.load_demo_meetings(with_bundled_notes=True)
+                st.session_state["user_cleared_db"] = False
                 st.rerun()
     with c2:
         with st.container(border=True):
-            st.markdown("#### ⚙️ Or Configure `.env` & Upload Your Own")
+            st.markdown("#### Upload Your Own Recording")
             st.write(
                 "Copy `.env.example` to `.env`, add your `GNANI_API_KEY` and LLM key, "
                 "or upload an audio recording / transcript JSON below."
@@ -322,11 +369,11 @@ st.write("")
 
 tab_overview, tab_ask, tab_time, tab_meet, tab_manage = st.tabs(
     [
-        "📊 Overview",
-        "💬 Ask AI & Voice",
-        "📌 Commitments & Timeline",
-        "🎧 Meetings & Transcripts",
-        "➕ Add & Manage",
+        "Overview",
+        "Ask AI & Voice",
+        "Action Board & Timeline",
+        "Meetings & Transcripts",
+        "Glossary & Ingestion",
     ]
 )
 
@@ -337,9 +384,9 @@ scoped_speakers = db.get_speaker_stats(scope_mid)
 
 # ------------------------------------------------------------------ Tab 1: Overview
 with tab_overview:
-    top_keywords = db.get_top_keywords(scope_mid, limit=12)
+    top_keywords = db.get_top_keywords(scope_mid, limit=14)
     if top_keywords:
-        st.markdown("##### 🏷️ Topic & Entity Pulse")
+        st.markdown('<div class="vv-section-title">Topic & Entity Pulse</div>', unsafe_allow_html=True)
         ui.render_keyword_pulse(top_keywords)
         st.write("")
 
@@ -348,16 +395,20 @@ with tab_overview:
     st.divider()
     col_dec, col_task = st.columns(2)
     with col_dec:
-        st.markdown("##### ✅ Recent Decisions")
+        st.markdown('<div class="vv-section-title">Decision Evolution</div>', unsafe_allow_html=True)
         decisions = [i for i in scoped_items if i["kind"] == "decision"]
         if decisions:
-            for d in reversed(decisions[-6:]):
+            for d in decisions[-6:]:
                 st.markdown(
                     f"""
-                    <div class="vv-card">
-                        {ui.render_kind_badge("decision")}
-                        <span class="vv-badge vv-badge-meta">{html.escape(d["meeting_date"])}</span>
-                        <div style="margin-top:0.45rem;color:#F1F5F9;">{html.escape(d["text"])}</div>
+                    <div class="vv-tl-item">
+                        <span class="vv-tl-dot"></span>
+                        <div>
+                            {ui.render_kind_badge("decision")}
+                            {ui.render_priority_badge(d.get("priority"))}
+                            <span class="vv-badge vv-badge-meta">{html.escape(d["meeting_date"])}</span>
+                        </div>
+                        <div style="margin-top:0.35rem;color:#F1F5F9;font-size:0.9rem;">{html.escape(d["text"])}</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -366,8 +417,12 @@ with tab_overview:
             st.info("No decisions extracted for this scope yet.")
 
     with col_task:
-        st.markdown("##### 📌 Open Action Items")
-        open_tasks = [i for i in scoped_items if i["kind"] == "task" and i.get("status") != "done"]
+        st.markdown('<div class="vv-section-title">Priority Open Action Items</div>', unsafe_allow_html=True)
+        prio_rank = {"high": 0, "medium": 1, "low": 2}
+        open_tasks = sorted(
+            [i for i in scoped_items if i["kind"] == "task" and i.get("status") != "done"],
+            key=lambda x: (prio_rank.get((x.get("priority") or "medium").lower(), 1), x["meeting_date"]),
+        )
         if open_tasks:
             for t in open_tasks[:6]:
                 owner = t["owner"] or "Unassigned"
@@ -375,23 +430,23 @@ with tab_overview:
                 st.markdown(
                     f"""
                     <div class="vv-card">
-                        {ui.render_kind_badge("task")}
+                        {ui.render_priority_badge(t.get("priority"))}
                         {ui.render_speaker_pill(owner)}
                         <span class="vv-badge vv-badge-meta">Due: {html.escape(due)}</span>
-                        <div style="margin-top:0.45rem;color:#F1F5F9;">{html.escape(t["text"])}</div>
+                        <div style="margin-top:0.42rem;color:#F1F5F9;font-size:0.9rem;">{html.escape(t["text"])}</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
         else:
-            st.success("All extracted action items are completed (or none extracted yet).")
+            st.success("All extracted action items are completed.")
 
     st.divider()
-    st.markdown("##### 🔎 Quick Transcript Search")
+    st.markdown('<div class="vv-section-title">Global Transcript Search</div>', unsafe_allow_html=True)
     sc1, sc2 = st.columns([3, 1])
     search_q = sc1.text_input(
         "Search across transcript lines",
-        placeholder="Try: PostgreSQL, MongoDB, login, budget, Arun...",
+        placeholder="Try: PostgreSQL, Razorpay, UPI, pricing, budget, November...",
         key="overview_search",
     )
     speaker_names = sorted({s["speaker"] for s in db.get_segments(scope_mid) if s["speaker"]})
@@ -402,12 +457,12 @@ with tab_overview:
             meeting_id=scope_mid,
             speaker=None if search_spk == "All Speakers" else search_spk,
         )
-        st.caption(f"Showing {min(len(hits), 25)} of {len(hits)} matching transcript segment(s).")
+        st.caption(f"Showing {min(len(hits), 25)} of {len(hits)} matching transcript line(s).")
         for sg in hits[:25]:
             with st.container(border=True):
                 who = ui.render_speaker_pill(sg["speaker"])
                 st.markdown(
-                    f"**{html.escape(sg['title'])}** · `{sg['date']}` · ⏱ {db.fmt_time(sg['start'])} {who}",
+                    f"**{html.escape(sg['title'])}** · `{sg['date']}` · {db.fmt_time(sg['start'])} {who}",
                     unsafe_allow_html=True,
                 )
                 st.write(f"“{sg['text']}”")
@@ -419,11 +474,11 @@ with tab_overview:
 with tab_ask:
     if not llm_status["configured"]:
         st.info(
-            "💡 **Demo Note:** Configure an LLM key in `.env` (`GEMINI_API_KEY` or `ANTHROPIC_API_KEY`) "
-            "to run live AI Q&A across meetings. You can still use **Quick Transcript Search** in Overview anytime."
+            "Running in **Local Retrieval Mode** (glossary-aware keyword & commitment matching with verified citations). "
+            "Add `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` to `.env` anytime for full LLM synthesis."
         )
 
-    st.markdown("##### 💡 Try a Starter Question")
+    st.markdown('<div class="vv-section-title">Suggested Questions</div>', unsafe_allow_html=True)
     q_cols = st.columns(len(STARTER_QUESTIONS))
     for idx, sq in enumerate(STARTER_QUESTIONS):
         if q_cols[idx].button(sq, key=f"starter_{idx}", width="stretch"):
@@ -439,7 +494,7 @@ with tab_ask:
                 value=st.session_state.get("last_question", ""),
                 placeholder="Why did we switch from MongoDB to PostgreSQL, and who suggested it?",
             )
-            ask_btn = st.form_submit_button("Ask AI", type="primary")
+            ask_btn = st.form_submit_button("Ask VoiceVault", type="primary")
         if ask_btn and q_input.strip():
             st.session_state["heard"] = None
             ask_and_store(q_input.strip())
@@ -447,7 +502,7 @@ with tab_ask:
     with voice_col:
         st.markdown("**Ask by Voice** (Tanglish, Hinglish, or English · max 30s)")
         if not gnani_ok:
-            st.caption("🔇 Configure `GNANI_API_KEY` in `.env` to enable Prisma voice questions & Timbre voice replies.")
+            st.caption("Configure `GNANI_API_KEY` in `.env` to enable Prisma voice questions & Timbre replies.")
         recording = st.audio_input("Record your question", disabled=not gnani_ok)
         if recording is not None and gnani_ok:
             data = recording.getvalue()
@@ -464,7 +519,7 @@ with tab_ask:
                     st.error(str(exc))
 
     if st.session_state.get("heard"):
-        st.info(f"🎙️ Heard: “{st.session_state['heard']}”")
+        st.info(f"Heard: “{st.session_state['heard']}”")
 
     res = st.session_state.get("result")
     if res:
@@ -482,9 +537,10 @@ with tab_ask:
                 st.markdown(rendered)
                 v_count = len(res["citations"])
                 r_count = len(res["removed"])
+                mode_label = "LLM Synthesis" if res.get("mode") == "llm" else "Local Retrieval"
                 st.caption(
-                    f"✅ {v_count} verified transcript citation(s)"
-                    + (f" · 🛡️ {r_count} unverified citation(s) stripped" if r_count else "")
+                    f"{mode_label} · {v_count} verified transcript citation(s)"
+                    + (f" · {r_count} unverified citation(s) removed" if r_count else "")
                 )
 
                 reply = st.session_state.get("voice_reply")
@@ -496,7 +552,7 @@ with tab_ask:
                         st.audio(reply, format="audio/mpeg")
                 else:
                     st.button(
-                        "🔊 Speak this answer (Gnani Timbre)",
+                        "Speak Answer (Gnani Timbre)",
                         on_click=make_voice_reply,
                         disabled=not gnani_ok,
                     )
@@ -504,7 +560,7 @@ with tab_ask:
                     st.warning(st.session_state["voice_error"])
 
         with ev_col:
-            st.markdown("#### 🧾 Supporting Evidence")
+            st.markdown('<div class="vv-section-title">Supporting Evidence</div>', unsafe_allow_html=True)
             if not res["citations"]:
                 st.caption("No transcript lines were cited for this answer.")
             for c in res["citations"]:
@@ -512,8 +568,8 @@ with tab_ask:
                 st.markdown(
                     f"""
                     <div class="vv-evidence">
-                        <div style="font-size:0.84rem;color:#94A3B8;margin-bottom:0.35rem;">
-                            <strong>{html.escape(c["title"])}</strong> · {html.escape(c["date"])} · ⏱ {db.fmt_time(c["start"])}
+                        <div style="font-size:0.82rem;color:#94A3B8;margin-bottom:0.35rem;">
+                            <strong>{html.escape(c["title"])}</strong> · {html.escape(c["date"])} · {db.fmt_time(c["start"])}
                             {who}
                         </div>
                         <div style="color:#F8FAFC;">“{html.escape(c["text"])}”</div>
@@ -525,8 +581,8 @@ with tab_ask:
 
     history = st.session_state.get("qa_history") or []
     if len(history) > 1:
-        with st.expander(f"🕘 Conversation History ({len(history) - 1})"):
-            if st.button("Clear Chat History", key="clear_qa"):
+        with st.expander(f"Conversation History ({len(history) - 1})"):
+            if st.button("Clear History", key="clear_qa"):
                 st.session_state["qa_history"] = history[:1]
                 st.rerun()
             for h in history[1:]:
@@ -536,17 +592,37 @@ with tab_ask:
                     st.write(h["result"]["answer"])
 
 
-# ------------------------------------------------------------------ Tab 3: Commitments & Timeline
+# ------------------------------------------------------------------ Tab 3: Action Board & Timeline
 with tab_time:
-    st.caption("Track every decision, action item, and open question across Kanban, timeline, and table views.")
+    with st.expander("+ Add Manual Action Item, Decision, or Question", expanded=False):
+        with st.form("manual_item_form", clear_on_submit=True):
+            mc1, mc2, mc3, mc4 = st.columns([2, 1, 1, 1])
+            m_mid = mc1.selectbox(
+                "Meeting",
+                [m["id"] for m in meetings],
+                format_func=lambda mid: f"{next(x['date'] for x in meetings if x['id'] == mid)} · {next(x['title'] for x in meetings if x['id'] == mid)}",
+            )
+            m_kind = mc2.selectbox("Type", ["task", "decision", "question"], format_func=str.title)
+            m_prio = mc3.selectbox("Priority", ["high", "medium", "low"], index=1, format_func=str.upper)
+            m_owner = mc4.text_input("Owner", placeholder="Priya")
+            mc5, mc6 = st.columns([3, 1])
+            m_text = mc5.text_input("Description", placeholder="Follow up with Finance on annual discount")
+            m_due = mc6.text_input("Deadline", placeholder="Monday")
+            if st.form_submit_button("Add Item", type="primary"):
+                if not m_text.strip():
+                    st.error("Please enter a description.")
+                else:
+                    db.add_manual_item(m_mid, m_kind, m_text, m_owner, m_due, m_prio)
+                    st.rerun()
 
     KINDS = {"Decisions": "decision", "Tasks": "task", "Open questions": "question"}
-    f1, f2, f3, f4 = st.columns([2, 1, 1, 1.5])
+    f1, f2, f3, f4, f5 = st.columns([1.8, 1, 0.9, 0.9, 1.4])
     shown = f1.multiselect("Item types", list(KINDS), default=list(KINDS))
     owners = sorted({i["owner"] for i in scoped_items if i.get("owner")})
     owner_filter = f2.selectbox("Owner", ["All Owners", "Unassigned"] + owners)
-    status_filter = f3.selectbox("Status", ["All", "Open", "Done"])
-    item_query = f4.text_input("Filter text", placeholder="e.g. PostgreSQL, login")
+    prio_filter = f3.selectbox("Priority", ["All", "High", "Medium", "Low"])
+    status_filter = f4.selectbox("Status", ["All", "Open", "Done"])
+    item_query = f5.text_input("Filter text", placeholder="e.g. PostgreSQL, UPI")
 
     wanted = {KINDS[k] for k in shown}
     filtered_items = []
@@ -556,6 +632,8 @@ with tab_time:
         if owner_filter == "Unassigned" and it.get("owner"):
             continue
         if owner_filter not in ("All Owners", "Unassigned") and it.get("owner") != owner_filter:
+            continue
+        if prio_filter != "All" and (it.get("priority") or "medium").lower() != prio_filter.lower():
             continue
         if status_filter == "Open" and it.get("status") == "done":
             continue
@@ -567,53 +645,55 @@ with tab_time:
 
     view_mode = st.radio(
         "View Mode",
-        ["🗂️ Action Board (Kanban)", "📅 Chronological Timeline", "📋 Data Table & Export"],
+        ["Action Board (Kanban)", "Chronological Timeline", "Data Table & Export"],
         horizontal=True,
         label_visibility="collapsed",
     )
 
     all_segs = {s["id"]: s for s in db.get_segments()}
 
-    if view_mode == "🗂️ Action Board (Kanban)":
+    if view_mode == "Action Board (Kanban)":
         k_open, k_q, k_done = st.columns(3)
         open_tasks = [i for i in filtered_items if i["kind"] == "task" and i.get("status") != "done"]
         open_qs = [i for i in filtered_items if i["kind"] == "question" and i.get("status") != "done"]
         done_items = [i for i in filtered_items if i.get("status") == "done"]
 
         with k_open:
-            st.markdown(f"##### 🔵 Open Action Items ({len(open_tasks)})")
+            st.markdown(f"##### Open Action Items ({len(open_tasks)})")
             if not open_tasks:
                 st.caption("No open action items.")
             for it in open_tasks:
                 with st.container(border=True):
-                    meta = ui.render_speaker_pill(it["owner"]) if it.get("owner") else ""
-                    due = (
-                        f'<span class="vv-badge vv-badge-meta">Due: {html.escape(it["deadline"])}</span>'
-                        if it.get("deadline")
-                        else ""
-                    )
-                    st.markdown(f"{meta}{due}", unsafe_allow_html=True)
+                    badges = ui.render_priority_badge(it.get("priority"))
+                    if it.get("owner"):
+                        badges += ui.render_speaker_pill(it["owner"])
+                    if it.get("deadline"):
+                        badges += f'<span class="vv-badge vv-badge-meta">Due: {html.escape(it["deadline"])}</span>'
+                    st.markdown(badges, unsafe_allow_html=True)
                     st.write(it["text"])
-                    st.caption(f"📅 {it['meeting_date']} · {it['meeting_title']}")
-                    if st.button("Mark Done ✓", key=f"kb_done_{it['id']}", width="stretch"):
+                    st.caption(f"{it['meeting_date']} · {it['meeting_title']}")
+                    if st.button("Mark Done", key=f"kb_done_{it['id']}", width="stretch"):
                         db.set_item_status(it["id"], "done")
                         st.rerun()
 
         with k_q:
-            st.markdown(f"##### 🟠 Open Questions ({len(open_qs)})")
+            st.markdown(f"##### Open Questions ({len(open_qs)})")
             if not open_qs:
                 st.caption("No unresolved questions.")
             for it in open_qs:
                 with st.container(border=True):
-                    st.markdown(ui.render_kind_badge("question"), unsafe_allow_html=True)
+                    st.markdown(
+                        ui.render_kind_badge("question") + ui.render_priority_badge(it.get("priority")),
+                        unsafe_allow_html=True,
+                    )
                     st.write(it["text"])
-                    st.caption(f"📅 {it['meeting_date']} · {it['meeting_title']}")
-                    if st.button("Resolve ✓", key=f"kb_res_{it['id']}", width="stretch"):
+                    st.caption(f"{it['meeting_date']} · {it['meeting_title']}")
+                    if st.button("Resolve", key=f"kb_res_{it['id']}", width="stretch"):
                         db.set_item_status(it["id"], "done")
                         st.rerun()
 
         with k_done:
-            st.markdown(f"##### 🟢 Completed / Resolved ({len(done_items)})")
+            st.markdown(f"##### Completed & Resolved ({len(done_items)})")
             if not done_items:
                 st.caption("Completed items appear here.")
             for it in done_items:
@@ -623,19 +703,19 @@ with tab_time:
                         unsafe_allow_html=True,
                     )
                     st.markdown(f"~~{it['text']}~~")
-                    st.caption(f"📅 {it['meeting_date']} · {it['meeting_title']}")
-                    if st.button("Reopen ↺", key=f"kb_reopen_{it['id']}", width="stretch"):
+                    st.caption(f"{it['meeting_date']} · {it['meeting_title']}")
+                    if st.button("Reopen", key=f"kb_reopen_{it['id']}", width="stretch"):
                         db.set_item_status(it["id"], "open")
                         st.rerun()
 
-    elif view_mode == "📅 Chronological Timeline":
+    elif view_mode == "Chronological Timeline":
         if not filtered_items:
             st.info("No commitments match the current filters.")
         for m in scoped_meetings:
             m_items = [i for i in filtered_items if i["meeting_id"] == m["id"]]
             if not m_items:
                 continue
-            st.markdown(f"#### 📅 {m['date']} · {m['title']}")
+            st.markdown(f"#### {m['date']} · {m['title']}")
             for it in m_items:
                 row_c1, row_c2 = st.columns([0.5, 9.5])
                 is_done = it.get("status") == "done"
@@ -650,7 +730,7 @@ with tab_time:
                     db.set_item_status(it["id"], "done" if checked else "open")
                     st.rerun()
 
-                badges = ui.render_kind_badge(it["kind"])
+                badges = ui.render_kind_badge(it["kind"]) + ui.render_priority_badge(it.get("priority"))
                 if it.get("owner"):
                     badges += ui.render_speaker_pill(it["owner"])
                 if it.get("deadline"):
@@ -671,10 +751,10 @@ with tab_time:
                 )
                 proof = [all_segs[i] for i in it["seg_ids"] if i in all_segs][:2]
                 if proof:
-                    with row_c2.expander("View transcript & audio proof"):
+                    with row_c2.expander("Transcript & audio proof"):
                         for sg in proof:
                             who = f"**{sg['speaker']}:** " if sg["speaker"] else ""
-                            st.write(f"⏱ {db.fmt_time(sg['start'])} · {who}“{sg['text']}”")
+                            st.write(f"{db.fmt_time(sg['start'])} · {who}“{sg['text']}”")
                             ui.play_audio(m.get("audio_path"), sg["start"])
 
     else:
@@ -685,6 +765,7 @@ with tab_time:
                         "Date": i["meeting_date"],
                         "Meeting": i["meeting_title"],
                         "Type": i["kind"].title(),
+                        "Priority": (i.get("priority") or "medium").upper(),
                         "Item": i["text"],
                         "Owner": i["owner"] or "-",
                         "Deadline": i["deadline"] or "-",
@@ -694,11 +775,11 @@ with tab_time:
                 ]
             )
             t_head, t_exp = st.columns([4, 1])
-            t_head.markdown(f"##### 📋 Commitments ({len(filtered_items)})")
+            t_head.markdown(f"##### Commitments ({len(filtered_items)})")
             csv_buf = io.StringIO()
             export_df.to_csv(csv_buf, index=False)
             t_exp.download_button(
-                "⬇️ Export CSV",
+                "Export CSV",
                 data=csv_buf.getvalue(),
                 file_name="voicevault_commitments.csv",
                 mime="text/csv",
@@ -729,7 +810,7 @@ with tab_meet:
     seg_by_id = {s["id"]: s for s in segs}
     pos_key = f"pos_{mid}"
 
-    if act1.button("🔄 Re-extract AI Notes", key=f"reex_{mid}", width="stretch"):
+    if act1.button("Re-extract AI Notes", key=f"reex_{mid}", width="stretch"):
         with st.spinner("Re-extracting meeting intelligence..."):
             try:
                 extract_mod.extract_meeting(mid)
@@ -737,7 +818,7 @@ with tab_meet:
             except Exception as exc:
                 st.error(f"Extraction failed: {exc}")
 
-    if act2.button("🗑️ Delete Meeting", key=f"del_ask_{mid}", width="stretch"):
+    if act2.button("Delete Meeting", key=f"del_ask_{mid}", width="stretch"):
         st.session_state[f"confirm_del_{mid}"] = True
 
     if st.session_state.get(f"confirm_del_{mid}"):
@@ -745,6 +826,8 @@ with tab_meet:
         if dc1.button("Confirm Delete", type="primary", key=f"del_yes_{mid}"):
             db.delete_meeting(mid)
             st.session_state.pop(f"confirm_del_{mid}", None)
+            if not db.list_meetings():
+                st.session_state["user_cleared_db"] = True
             st.rerun()
         if dc2.button("Cancel", key=f"del_no_{mid}"):
             st.session_state.pop(f"confirm_del_{mid}", None)
@@ -757,11 +840,10 @@ with tab_meet:
         f"Duration: `{dur_str}` · {len(segs)} segments"
     )
 
-    # Executive Brief & Shareable Minutes (MoM)
     with st.container(border=True):
         mom_c1, mom_c2, mom_c3 = st.columns([3, 1, 1])
-        mom_c1.markdown("##### ✨ Executive Brief & Shareable Minutes")
-        if mom_c2.button("📝 Generate Brief", key=f"sum_{mid}", width="stretch"):
+        mom_c1.markdown("##### Executive Brief & Shareable Minutes")
+        if mom_c2.button("Generate Brief", key=f"sum_{mid}", width="stretch"):
             with st.spinner("Building meeting brief..."):
                 try:
                     extract_mod.summarize_meeting(mid, force=True)
@@ -770,7 +852,7 @@ with tab_meet:
                     st.error(f"Summary failed: {exc}")
         mom_md = extract_mod.build_shareable_minutes(mid)
         mom_c3.download_button(
-            "⬇️ Download MoM",
+            "Download MoM (.md)",
             data=mom_md,
             file_name=f"{m['date']}_{re.sub(r'[^a-zA-Z0-9_-]+', '_', m['title'])}.md",
             mime="text/markdown",
@@ -779,20 +861,20 @@ with tab_meet:
         if m.get("summary"):
             st.write(m["summary"])
         else:
-            st.caption("Click **Generate Brief** to create a concise executive summary, or download/copy the Markdown minutes below.")
-        with st.expander("📋 Copy Markdown Minutes (Slack / Notion ready)"):
+            st.caption("Click Generate Brief to create a concise summary, or copy/download the Markdown minutes below.")
+        with st.expander("Copy Markdown Minutes (Slack / Notion ready)"):
             st.code(mom_md, language="markdown")
 
     current_pos = st.session_state.get(pos_key, 0)
     if m.get("audio_path") and os.path.exists(m["audio_path"]):
-        st.caption(f"Audio player position: `{db.fmt_time(current_pos)}` — click any `▶` timestamp to jump.")
+        st.caption(f"Audio player position: `{db.fmt_time(current_pos)}` — click any timestamp to jump.")
         ui.play_audio(m["audio_path"], current_pos)
     else:
-        st.caption("🔇 No audio attached to this sample/transcript-only meeting.")
+        st.caption("No audio recording attached to this sample/transcript-only meeting.")
 
     left, right = st.columns([3, 2])
     with left:
-        st.markdown("##### 📝 Transcript")
+        st.markdown("##### Transcript")
         tf1, tf2 = st.columns([2, 1])
         m_search = tf1.text_input("Search inside meeting", placeholder="Filter lines...", key=f"ms_{mid}")
         m_spk = tf2.selectbox("Speaker", ["All"] + speakers_in_meeting, key=f"mspk_{mid}")
@@ -819,7 +901,7 @@ with tab_meet:
             )
 
     with right:
-        st.markdown("##### 🧠 Decisions, Tasks & Questions")
+        st.markdown("##### Decisions, Tasks & Questions")
         items = db.get_items(mid)
         if not items:
             st.info("No notes extracted for this meeting yet.")
@@ -859,6 +941,10 @@ with tab_meet:
                     if it.get("deadline"):
                         meta.append(f"due: {it['deadline']}")
                     suffix = f"  \n*({', '.join(meta)})*" if meta else ""
+                    ic2.markdown(
+                        ui.render_priority_badge(it.get("priority")),
+                        unsafe_allow_html=True,
+                    )
                     ic2.markdown(f"{'~~' if is_done else ''}{it['text']}{'~~' if is_done else ''}{suffix}")
                     valid_sids = [sid for sid in it["seg_ids"] if sid in seg_by_id]
                     if valid_sids:
@@ -872,11 +958,67 @@ with tab_meet:
                             )
 
 
-# ------------------------------------------------------------------ Tab 5: Add & Manage
+# ------------------------------------------------------------------ Tab 5: Glossary & Ingestion
 with tab_manage:
+    st.markdown("##### Team Glossary & ASR Auto-Normalization")
+    st.caption(
+        "Map split or misheard code-mixed ASR terms (e.g. `post gress ql` → `PostgreSQL`, `you pee eye` → `UPI`) "
+        "to normalize stored transcripts and generate Gnani `--bias` word lists."
+    )
+
+    g_col1, g_col2 = st.columns([2, 1])
+    with g_col1:
+        glossary = db.list_glossary()
+        if glossary:
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "ID": g["id"],
+                            "Spoken / ASR Form": g["spoken_form"],
+                            "Canonical Term": g["canonical_form"],
+                            "Category": g["category"],
+                        }
+                        for g in glossary
+                    ]
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+        act_g1, act_g2 = st.columns(2)
+        if act_g1.button("Normalize Stored Transcripts", type="primary", width="stretch", key="norm_btn"):
+            changed = db.normalize_transcripts_with_glossary()
+            st.success(f"Normalized {changed} transcript segment(s) using glossary rules.")
+        bias_words = sorted({g["canonical_form"] for g in glossary if g["canonical_form"].isalpha()})
+        act_g2.text_input("Gnani `--bias` list", value=",".join(bias_words), disabled=True)
+
+    with g_col2:
+        with st.form("glossary_add_form", clear_on_submit=True):
+            st.markdown("**Add / Update Rule**")
+            sp = st.text_input("Spoken / ASR form", placeholder="mongo db")
+            ca = st.text_input("Canonical term", placeholder="MongoDB")
+            cat = st.selectbox("Category", ["Database", "Payments", "Architecture", "Team", "Product"])
+            if st.form_submit_button("Save Glossary Rule", width="stretch"):
+                try:
+                    db.upsert_glossary_term(sp, ca, cat)
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+
+        if glossary:
+            del_id = st.selectbox(
+                "Remove rule",
+                [g["id"] for g in glossary],
+                format_func=lambda gid: f"{next(x['spoken_form'] for x in glossary if x['id'] == gid)} -> {next(x['canonical_form'] for x in glossary if x['id'] == gid)}",
+            )
+            if st.button("Delete Selected Rule", width="stretch", key="del_gloss"):
+                db.delete_glossary_term(del_id)
+                st.rerun()
+
+    st.divider()
     render_ingest_forms(key_prefix="manage")
     st.divider()
-    st.markdown("##### 🗂️ Stored Meetings")
+    st.markdown("##### Stored Meetings")
     rows = []
     for m in meetings:
         m_items = db.get_items(m["id"])
@@ -889,7 +1031,7 @@ with tab_manage:
                 "Language": m.get("language") or "-",
                 "Duration": db.fmt_duration(m["duration"]) if m.get("duration") else "-",
                 "Segments": len(m_segs),
-                "Extracted Items": len(m_items),
+                "Items": len(m_items),
                 "Audio": "Attached" if (m.get("audio_path") and os.path.exists(m["audio_path"])) else "Transcript only",
             }
         )

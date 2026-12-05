@@ -1,0 +1,96 @@
+{
+  "full_transcript": "welcome everyone demo dry run and security review start pannalam priya postgres migration complete aayiducha yes ravi post gress ql migration complete aayiduchu zero data loss ellam verified great deployment budget update ennachu arun approved fifty thousand rupees monthly cloud budget for production awesome ananya security checklist la edhaavadhu pending irukka ravi api rate limiting and audit logging add pannanum before external customer beta okay priya nee rate limiting add pannu naan audit logging module friday evening kulla finish pannidren customer beta launch date november eighteen nu fix pannalama yes november eighteen confirmed plus load testing report wednesday kulla ready pannidren",
+  "model": "gnani-prisma-v2.5",
+  "language_code": "en-IN",
+  "duration_seconds": 58.6,
+  "segments": [
+    {
+      "segment_id": 0,
+      "start_time": 0.0,
+      "end_time": 6.5,
+      "text": "welcome everyone demo dry run and security review start pannalam priya postgres migration complete aayiducha",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 1,
+      "start_time": 6.9,
+      "end_time": 13.8,
+      "text": "yes ravi post gress ql migration complete aayiduchu zero data loss ellam verified",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 2,
+      "start_time": 14.2,
+      "end_time": 21.5,
+      "text": "great deployment budget update ennachu arun approved fifty thousand rupees monthly cloud budget for production",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 3,
+      "start_time": 22.0,
+      "end_time": 30.2,
+      "text": "awesome ananya security checklist la edhaavadhu pending irukka",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 4,
+      "start_time": 30.6,
+      "end_time": 38.4,
+      "text": "ravi api rate limiting and audit logging add pannanum before external customer beta",
+      "speaker_id": 3,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 5,
+      "start_time": 38.8,
+      "end_time": 46.9,
+      "text": "okay priya nee rate limiting add pannu naan audit logging module friday evening kulla finish pannidren",
+      "speaker_id": 1,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 6,
+      "start_time": 47.3,
+      "end_time": 52.4,
+      "text": "customer beta launch date november eighteen nu fix pannalama",
+      "speaker_id": 3,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    },
+    {
+      "segment_id": 7,
+      "start_time": 52.8,
+      "end_time": 58.6,
+      "text": "yes november eighteen confirmed plus load testing report wednesday kulla ready pannidren",
+      "speaker_id": 2,
+      "confidence": null,
+      "language_detected": null,
+      "sentiment": null,
+      "emotion": null
+    }
+  ]
+}

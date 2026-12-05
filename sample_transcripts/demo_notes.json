@@ -6,7 +6,8 @@
       "owner": null,
       "deadline": null,
       "seg_idxs": [1, 2],
-      "status": "open"
+      "status": "done",
+      "priority": "medium"
     },
     {
       "kind": "task",
@@ -14,7 +15,8 @@
       "owner": "Priya",
       "deadline": "Wednesday",
       "seg_idxs": [2, 3],
-      "status": "done"
+      "status": "done",
+      "priority": "high"
     },
     {
       "kind": "task",
@@ -22,7 +24,8 @@
       "owner": "Ravi",
       "deadline": "Friday",
       "seg_idxs": [4],
-      "status": "done"
+      "status": "done",
+      "priority": "high"
     },
     {
       "kind": "question",
@@ -30,7 +33,8 @@
       "owner": null,
       "deadline": null,
       "seg_idxs": [5, 6],
-      "status": "open"
+      "status": "done",
+      "priority": "medium"
     }
   ],
   "Wed 4 Nov - Check-in": [
@@ -40,7 +44,8 @@
       "owner": null,
       "deadline": null,
       "seg_idxs": [4],
-      "status": "done"
+      "status": "done",
+      "priority": "medium"
     },
     {
       "kind": "task",
@@ -48,7 +53,8 @@
       "owner": "Priya",
       "deadline": "Thursday evening",
       "seg_idxs": [4, 5],
-      "status": "done"
+      "status": "done",
+      "priority": "high"
     },
     {
       "kind": "task",
@@ -56,7 +62,8 @@
       "owner": "Ravi",
       "deadline": "Friday",
       "seg_idxs": [6],
-      "status": "done"
+      "status": "done",
+      "priority": "medium"
     },
     {
       "kind": "question",
@@ -64,7 +71,8 @@
       "owner": null,
       "deadline": null,
       "seg_idxs": [1, 2, 3],
-      "status": "done"
+      "status": "done",
+      "priority": "high"
     }
   ],
   "Fri 6 Nov - Decision meeting": [
@@ -74,7 +82,8 @@
       "owner": null,
       "deadline": null,
       "seg_idxs": [0, 1],
-      "status": "open"
+      "status": "open",
+      "priority": "high"
     },
     {
       "kind": "decision",
@@ -82,7 +91,8 @@
       "owner": null,
       "deadline": "November 12",
       "seg_idxs": [3, 4],
-      "status": "open"
+      "status": "done",
+      "priority": "medium"
     },
     {
       "kind": "task",
@@ -90,7 +100,8 @@
       "owner": "Priya",
       "deadline": "Monday",
       "seg_idxs": [1],
-      "status": "open"
+      "status": "done",
+      "priority": "high"
     },
     {
       "kind": "task",
@@ -98,7 +109,8 @@
       "owner": "Ravi",
       "deadline": "Next week",
       "seg_idxs": [2],
-      "status": "open"
+      "status": "done",
+      "priority": "medium"
     },
     {
       "kind": "question",
@@ -106,7 +118,102 @@
       "owner": "Ravi",
       "deadline": "Next week",
       "seg_idxs": [2],
-      "status": "open"
+      "status": "done",
+      "priority": "medium"
+    }
+  ],
+  "Tue 10 Nov - Hinglish Product & Pricing Sync": [
+    {
+      "kind": "decision",
+      "text": "Finalize Starter pricing at ₹499/month and Team plan at ₹1,499/month with priority support.",
+      "owner": null,
+      "deadline": null,
+      "seg_idxs": [5, 6],
+      "status": "open",
+      "priority": "high"
+    },
+    {
+      "kind": "task",
+      "text": "Test native UPI intent checkout flow with the payments team to cut redirect latency to ~1.2s.",
+      "owner": "Ananya",
+      "deadline": "Friday",
+      "seg_idxs": [2, 3],
+      "status": "open",
+      "priority": "high"
+    },
+    {
+      "kind": "task",
+      "text": "Confirm annual discount percentage (15% vs 20%) with Ramesh in Finance.",
+      "owner": "Ananya",
+      "deadline": "Monday",
+      "seg_idxs": [6, 7],
+      "status": "open",
+      "priority": "medium"
+    },
+    {
+      "kind": "question",
+      "text": "Should the annual subscription discount be 15% or 20%?",
+      "owner": "Ananya",
+      "deadline": "Monday",
+      "seg_idxs": [6, 7],
+      "status": "open",
+      "priority": "medium"
+    }
+  ],
+  "Thu 12 Nov - Demo Dry-Run & Security Review": [
+    {
+      "kind": "decision",
+      "text": "Production monthly cloud budget approved at ₹50,000 by Arun.",
+      "owner": "Arun",
+      "deadline": null,
+      "seg_idxs": [2],
+      "status": "open",
+      "priority": "high"
+    },
+    {
+      "kind": "decision",
+      "text": "Confirm external customer beta launch date for November 18.",
+      "owner": null,
+      "deadline": "November 18",
+      "seg_idxs": [6, 7],
+      "status": "open",
+      "priority": "high"
+    },
+    {
+      "kind": "task",
+      "text": "Implement API rate limiting before the external customer beta.",
+      "owner": "Priya",
+      "deadline": "Before Nov 18",
+      "seg_idxs": [4, 5],
+      "status": "open",
+      "priority": "high"
+    },
+    {
+      "kind": "task",
+      "text": "Complete the audit logging module for security compliance.",
+      "owner": "Ravi",
+      "deadline": "Friday evening",
+      "seg_idxs": [4, 5],
+      "status": "open",
+      "priority": "high"
+    },
+    {
+      "kind": "task",
+      "text": "Prepare the load testing report ahead of customer beta.",
+      "owner": "Priya",
+      "deadline": "Wednesday",
+      "seg_idxs": [7],
+      "status": "open",
+      "priority": "medium"
+    },
+    {
+      "kind": "question",
+      "text": "Are any additional security audit requirements needed post-beta?",
+      "owner": "Ananya",
+      "deadline": null,
+      "seg_idxs": [3, 4],
+      "status": "open",
+      "priority": "low"
     }
   ]
 }
