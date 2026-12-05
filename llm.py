@@ -12,7 +12,7 @@ import os
 import time
 
 import requests
-from dotenv import load_dotenv
+from env_loader import load_dotenv
 
 load_dotenv()
 

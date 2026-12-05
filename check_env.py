@@ -1,6 +1,6 @@
 """Checks that your .env file is found and the key is loaded (never prints the key)."""
 import os
-from dotenv import load_dotenv
+from env_loader import load_dotenv
 
 load_dotenv()
 key = os.getenv("GNANI_API_KEY")

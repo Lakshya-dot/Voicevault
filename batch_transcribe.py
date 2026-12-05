@@ -16,7 +16,7 @@ import sys
 import time
 
 import requests
-from dotenv import load_dotenv
+from env_loader import load_dotenv
 
 load_dotenv()
 BASE = "https://api.vachana.ai/stt/v3/batch/jobs"

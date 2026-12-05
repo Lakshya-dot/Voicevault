@@ -9,7 +9,7 @@ import os
 import sys
 
 import requests
-from dotenv import load_dotenv
+from env_loader import load_dotenv
 
 load_dotenv()
 import llm  # noqa: E402

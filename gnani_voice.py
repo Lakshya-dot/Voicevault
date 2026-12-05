@@ -15,7 +15,7 @@ import time
 import wave
 
 import requests
-from dotenv import load_dotenv
+from env_loader import load_dotenv
 
 import llm
 

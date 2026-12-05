@@ -9,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 import ask
 import batch_transcribe
 import db
+import env_loader
 import extract
 import load_samples
 
@@ -93,6 +94,19 @@ class VoiceVaultTests(unittest.TestCase):
         self.assertTrue(cfg["with_denoise"])
         self.assertEqual(cfg["bias_list"], ["MongoDB", "PostgreSQL"])
         self.assertEqual(skipped, ["foo-bar", "123"])
+
+    def test_env_loader_fallback_without_python_dotenv(self):
+        env_path = os.path.join(self.tmp.name, ".env")
+        with open(env_path, "w", encoding="utf-8") as fh:
+            fh.write("# comment\nVV_TEST_KEY='hello_world'\n")
+        os.environ.pop("VV_TEST_KEY", None)
+        try:
+            with patch.object(env_loader, "_dotenv_load", None):
+                loaded = env_loader.load_dotenv(env_path)
+            self.assertTrue(loaded)
+            self.assertEqual(os.environ.get("VV_TEST_KEY"), "hello_world")
+        finally:
+            os.environ.pop("VV_TEST_KEY", None)
 
 
 class StreamlitAppTests(unittest.TestCase):
