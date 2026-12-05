@@ -30,7 +30,7 @@ if getattr(ui, "UI_VERSION", None) != "2026.12.v3":
 
 st.set_page_config(
     page_title="VoiceVault · Meeting Intelligence",
-    page_icon="VV",
+    page_icon="🎙️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
